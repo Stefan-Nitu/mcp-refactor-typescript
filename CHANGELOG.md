@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-20
+
 ### ✨ Added
 
 - **A skill that ships with the server**: `refactoring-typescript`, served through MCP's Skills extension, so a client that supports it, such as Claude Code or VS Code, offers the skill without an install. It covers what the tools do not report: how to reach usages in files TypeScript has not loaded, such as tests outside `tsconfig.json` or another package of a monorepo, mock paths that go stale, and what to check before `cleanup_codebase` deletes anything.
@@ -320,7 +322,8 @@ Replaced 15 individual MCP tools with 4 grouped tools, reducing token overhead b
 - Preview mode for all destructive operations
 - MCP protocol compliance (stderr logging only)
 
-[Unreleased]: https://github.com/Stefan-Nitu/mcp-refactor-typescript/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/Stefan-Nitu/mcp-refactor-typescript/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/Stefan-Nitu/mcp-refactor-typescript/compare/v3.1.0...v4.0.0
 [3.1.0]: https://github.com/Stefan-Nitu/mcp-refactor-typescript/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/Stefan-Nitu/mcp-refactor-typescript/compare/v2.3.0...v3.0.0
 [2.3.0]: https://github.com/Stefan-Nitu/mcp-refactor-typescript/compare/v2.2.0...v2.3.0
