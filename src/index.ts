@@ -8,8 +8,10 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { McpServer } from '@modelcontextprotocol/server';
+import type { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
+import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
 import { OperationRegistry } from './registry.js';
 import { operationsCatalog } from './resources/operations-catalog.js';
@@ -23,46 +25,7 @@ const packageJson = JSON.parse(
   readFileSync(join(__dirname, '../package.json'), 'utf-8'),
 );
 
-const server = new McpServer(
-  {
-    name: 'mcp-refactor-typescript',
-    version: packageJson.version,
-  },
-  {
-    // Clients that defer tool definitions, such as Claude Code and Codex, show
-    // the model only tool names, so this is what tells it when to look for them
-    instructions: `Refactors TypeScript and JavaScript through the TypeScript language service, updating every import and reference that mv, sed or a text edit would leave broken. Use these tools instead of editing by hand whenever you:
-- rename or move a .ts/.tsx/.js/.jsx file: file_operations
-- rename a symbol, extract a function, constant or variable, or move a declaration to another file: refactoring
-- organize imports, fix TypeScript errors or remove unused code: code_quality
-- list every reference to a symbol before changing it: workspace (find_references)
-Every path must be absolute. Pass preview: true to see the edits without applying them. workspace's cleanup_codebase with deleteUnusedFiles: true deletes files.
-Every operation, with examples: the operations://catalog resource.`,
-  },
-);
-
 const registry = new OperationRegistry();
-
-// Register operations catalog as MCP resource
-server.registerResource(
-  'operations-catalog',
-  'operations://catalog',
-  {
-    title: 'Operations Catalog',
-    description:
-      'Detailed documentation for all refactoring operations with examples',
-    mimeType: 'text/markdown',
-  },
-  async () => ({
-    contents: [
-      {
-        uri: 'operations://catalog',
-        mimeType: 'text/markdown',
-        text: operationsCatalog,
-      },
-    ],
-  }),
-);
 
 /**
  * `isError` is what an MCP client reads to tell a failed call from a
@@ -81,73 +44,120 @@ function toolResponse(response: Record<string, unknown>, failed: boolean) {
   };
 }
 
-// Register grouped tools (v2.0)
-for (const tool of groupedTools) {
-  const schema = toolInputShape(tool.inputSchema);
-
-  server.registerTool(
-    tool.name,
+/**
+ * A new server on every call: `serveStdio` builds one to answer a client's
+ * `server/discover` probe, and another if that client falls back to `initialize`.
+ */
+function createServer(skills: SkillCatalog): McpServer {
+  const server = new McpServer(
     {
-      title: tool.title,
-      description: tool.description,
-      inputSchema: schema,
-      annotations: tool.annotations,
+      name: 'mcp-refactor-typescript',
+      version: packageJson.version,
     },
-    async (args: Record<string, unknown>) => {
-      try {
-        const result = await tool.execute(args, registry);
+    {
+      extensions: [skills],
+      // Clients that defer tool definitions, such as Claude Code and Codex, show
+      // the model only tool names, so this is what tells it when to look for them
+      instructions: `Refactors TypeScript and JavaScript through the TypeScript language service, updating every import and reference that mv, sed or a text edit would leave broken. Use these tools instead of editing by hand whenever you:
+- rename or move a .ts/.tsx/.js/.jsx file: file_operations
+- rename a symbol, extract a function, constant or variable, or move a declaration to another file: refactoring
+- organize imports, fix TypeScript errors or remove unused code: code_quality
+- list every reference to a symbol before changing it: workspace (find_references)
+Every path must be absolute. Pass preview: true to see the edits without applying them. workspace's cleanup_codebase with deleteUnusedFiles: true deletes files.
+Every operation, with examples: the operations://catalog resource.`,
+    },
+  );
 
-        return toolResponse(
-          {
-            tool: tool.name,
-            operation: args.operation,
-            status: result.success ? 'success' : 'error',
-            message: result.message,
-            data: {
-              filesChanged: result.filesChanged || [],
-              // Operations fill both in; forwarding them is what lets a
-              // client act on a preview or on the suggested follow-up
-              ...(result.preview && { preview: result.preview }),
-              ...(result.nextActions && { nextActions: result.nextActions }),
+  // Register operations catalog as MCP resource
+  server.registerResource(
+    'operations-catalog',
+    'operations://catalog',
+    {
+      title: 'Operations Catalog',
+      description:
+        'Detailed documentation for all refactoring operations with examples',
+      mimeType: 'text/markdown',
+    },
+    async () => ({
+      contents: [
+        {
+          uri: 'operations://catalog',
+          mimeType: 'text/markdown',
+          text: operationsCatalog,
+        },
+      ],
+    }),
+  );
+
+  // Register grouped tools (v2.0)
+  for (const tool of groupedTools) {
+    server.registerTool(
+      tool.name,
+      {
+        title: tool.title,
+        description: tool.description,
+        inputSchema: z.object(toolInputShape(tool.inputSchema)),
+        annotations: tool.annotations,
+      },
+      async (args: Record<string, unknown>) => {
+        try {
+          const result = await tool.execute(args, registry);
+
+          return toolResponse(
+            {
+              tool: tool.name,
+              operation: args.operation,
+              status: result.success ? 'success' : 'error',
+              message: result.message,
+              data: {
+                filesChanged: result.filesChanged || [],
+                // Operations fill both in; forwarding them is what lets a
+                // client act on a preview or on the suggested follow-up
+                ...(result.preview && { preview: result.preview }),
+                ...(result.nextActions && { nextActions: result.nextActions }),
+              },
             },
-          },
-          !result.success,
-        );
-      } catch (error) {
-        if (error instanceof z.ZodError) {
+            !result.success,
+          );
+        } catch (error) {
+          if (error instanceof z.ZodError) {
+            return toolResponse(
+              {
+                tool: tool.name,
+                operation: args.operation,
+                status: 'error',
+                message: 'Invalid input',
+                errors: error.issues.map((e) => ({
+                  path: e.path.join('.'),
+                  message: e.message,
+                })),
+              },
+              true,
+            );
+          }
+
           return toolResponse(
             {
               tool: tool.name,
               operation: args.operation,
               status: 'error',
-              message: 'Invalid input',
-              errors: error.issues.map((e) => ({
-                path: e.path.join('.'),
-                message: e.message,
-              })),
+              message: error instanceof Error ? error.message : String(error),
             },
             true,
           );
         }
+      },
+    );
+  }
 
-        return toolResponse(
-          {
-            tool: tool.name,
-            operation: args.operation,
-            status: 'error',
-            message: error instanceof Error ? error.message : String(error),
-          },
-          true,
-        );
-      }
-    },
-  );
+  return server;
 }
 
 async function main() {
   await registry.initialize();
 
-  const transport = new StdioServerTransport();
+  const skills = await loadSkills(join(__dirname, '../skills'));
+  const handle = serveStdio(() => createServer(skills));
 
   let cleanupStarted = false;
 
@@ -168,7 +178,7 @@ async function main() {
     }, 5000);
 
     try {
-      await server.close();
+      await handle.close();
       await registry.close();
 
       clearTimeout(timeoutId);
@@ -184,8 +194,6 @@ async function main() {
 
   process.once('SIGINT', cleanup);
   process.once('SIGTERM', cleanup);
-
-  await server.connect(transport);
 
   process.stdin.once('end', cleanup);
   process.stdin.once('close', cleanup);

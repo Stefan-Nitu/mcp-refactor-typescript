@@ -6,7 +6,7 @@ files.
 
 ## Running the tests
 
-Build first: two test files start the built server, `dist/index.js`.
+Build first: three test files start the built server, `dist/index.js`.
 
 ```bash
 bun run build
@@ -23,8 +23,8 @@ bun run test:unit          # every *.unit.test.ts and *.contract.test.ts file
 bun run test:integration   # every *.integration.test.ts and *.e2e.test.ts file
 ```
 
-Each includes one of the two tests that start the built server (see "Tests that need a
-build"). Neither runs `refactoring-processor.test.ts`, which has no suffix.
+Each includes tests that start the built server (see "Tests that need a build").
+Neither runs `refactoring-processor.test.ts`, which has no suffix.
 
 To run part of the suite, give `bun test` a path or part of one:
 
@@ -59,7 +59,7 @@ The file suffix says what kind of test a file holds:
 |--------|---------------|
 | `*.unit.test.ts` | One module on its own: edit sorting, message parsing, schemas, indentation detection. Helpers that talk to tsserver get a stub `TypeScriptServer` built with Bun's `mock()`. A few, such as the request-timer tests, start a real tsserver, and a few start a small script that plays one, such as a tsserver that never answers `open`. |
 | `*.integration.test.ts` | One operation, or a grouped tool through the `OperationRegistry`, against a real tsserver and real files in a test workspace. |
-| `*.contract.test.ts` | An external contract. `src/__tests__/mcp-protocol.contract.test.ts` starts the built server and checks the MCP stdio rules: nothing but JSON-RPC on stdout, logs on stderr, a clean exit when stdin closes or on SIGTERM and SIGINT. |
+| `*.contract.test.ts` | An external contract. `src/__tests__/mcp-protocol.contract.test.ts` starts the built server and checks the MCP stdio rules: nothing but JSON-RPC on stdout, logs on stderr, a clean exit when stdin closes or on SIGTERM and SIGINT. `src/__tests__/skills.contract.test.ts` reads the skills it serves with the SDK's `SkillsClient`, which verifies every file, and checks that the tools and operations they name exist. |
 | `*.e2e.test.ts` | `src/__tests__/server-lifecycle.e2e.test.ts`: the registry starts tsserver and registers the operations, and the built server exits, taking its tsserver with it, when stdin closes. |
 
 `src/operations/__tests__/refactoring-processor.test.ts` has no suffix. It is a unit
@@ -145,10 +145,10 @@ dependency missing from `package.json`. The smoke test covers that.
 
 ## Tests that need a build
 
-`mcp-protocol.contract.test.ts` and `server-lifecycle.e2e.test.ts` start
-`node dist/index.js`. Run `bun run build` before running them, and again after
-changing `src/`; otherwise they test stale code, or fail when `dist/` does not exist.
-CI builds before it runs the suite.
+`mcp-protocol.contract.test.ts`, `skills.contract.test.ts` and
+`server-lifecycle.e2e.test.ts` start `node dist/index.js`. Run `bun run build` before
+running them, and again after changing `src/`; otherwise they test stale code, or fail
+when `dist/` does not exist. CI builds before it runs the suite.
 
 ## Fresh-install smoke test
 
@@ -163,7 +163,7 @@ bun run test:fresh-install
 2. It checks that the installed TypeScript is 5.x and ships `lib/tsserver.js`.
 3. It creates a project with no TypeScript of its own, starts the installed server
    there through the MCP SDK's stdio client, calls `rename`, and checks that the file
-   was rewritten.
+   was rewritten and that the server's skills load.
 
 It needs npm and network access for the install. CI runs it as a separate job.
 

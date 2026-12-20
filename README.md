@@ -34,7 +34,7 @@ bun install
 bun run build
 ```
 
-The server runs on Node.js 18 or later. Developing it needs Bun 1.3.8 or later.
+The server runs on Node.js 20 or later. Developing it needs Bun 1.3.8 or later.
 
 ### Which TypeScript it uses
 
@@ -48,6 +48,14 @@ The project should have a `tsconfig.json`: tsserver uses it to know which files 
 to the project.
 
 ## Quick Start
+
+### Claude Code
+
+```bash
+claude mcp add --scope user mcp-refactor-typescript -- npx -y mcp-refactor-typescript
+```
+
+This adds the tools and the [skill](#skill) that goes with them.
 
 ### Claude Desktop
 
@@ -158,6 +166,26 @@ The extract operations generate a name when `name` is omitted. [docs/OPERATIONS.
 has examples for each operation; clients can also read it from the server as the
 `operations://catalog` resource.
 
+## Skill
+
+The server ships an [Agent Skill](https://agentskills.io), `refactoring-typescript`, and
+serves it through MCP's [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview).
+A client that supports the extension offers the skill once the server is connected;
+there is nothing else to install. The skill covers what the tools do not report: how to
+reach usages in tests, scripts and other packages that TypeScript has not loaded, stale
+mock paths, moves that overwrite a file, and what to check before deleting dead code.
+
+Claude Code 2.1.331 or later loads it when a task calls for it. To run it yourself, type
+`/mcp-refactor-typescript:refactoring-typescript`, starting with the name you gave the
+server. Claude Code does not load skills from servers in `claude -p`, in the Agent SDK
+or from `claude_desktop_config.json`; its documentation lists
+[the supported setups](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported).
+
+For a client without the extension, copy
+[`skills/refactoring-typescript`](skills/refactoring-typescript) into its skills
+directory, such as `.claude/skills/`. Where the server already provides the skill, a
+copy makes it appear twice.
+
 ## Response Format
 
 Every call returns one text item holding JSON:
@@ -230,7 +258,7 @@ Invalid input comes back in one of two forms, both with `isError: true`:
 - A parameter of the wrong type, a relative path, an unknown `operation`, or a missing
   parameter that every operation of the tool needs is rejected by the MCP SDK before
   the server sees the call. The content is plain text, not JSON:
-  `MCP error -32602: Input validation error: Invalid arguments for tool refactoring: Invalid input: expected number, received string at line`
+  `Input validation error: Invalid arguments for tool refactoring: line: Invalid input: expected number, received string`
 - A parameter that only some operations need, such as `line` for `find_references`, is
   checked by the server and reported in the JSON shape above, with a message such as
   `"Invalid input:\n  • line is required for find_references\n\nCheck the input parameters and try again"`.
@@ -353,7 +381,7 @@ one fails, the others still move and the message lists the failure.
 
 ```
 src/
-├── index.ts                       MCP server: registers the tools and the operations://catalog resource
+├── index.ts                       MCP server: registers the tools, the operations://catalog resource and the skill
 ├── operation-name.ts              Operation names
 ├── registry.ts                    Builds every operation around one tsserver client
 ├── tools/                         The four tools and their input schemas
@@ -362,6 +390,7 @@ src/
 ├── language-servers/typescript/   tsserver client, message parser, tsserver lookup
 ├── resources/                     Serves docs/OPERATIONS.md
 └── utils/                         Logger (stderr), telemetry, validation messages
+skills/refactoring-typescript/SKILL.md The skill the server serves
 scripts/fresh-install-smoke-test.mjs   Installs the packed server and refactors a project that has no TypeScript
 ```
 
@@ -369,7 +398,7 @@ scripts/fresh-install-smoke-test.mjs   Installs the packed server and refactors 
 
 ```bash
 bun run build                # compile to dist/
-bun run test                 # the whole suite; build first, two test files run dist/index.js
+bun run test                 # the whole suite; build first, three test files run dist/index.js
 bun test --timeout 30000 src/operations/__tests__/rename.integration.test.ts   # one file
 bun run check                # typecheck and lint
 bun run test:fresh-install   # pack, install and run the server outside this repository

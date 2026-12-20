@@ -124,8 +124,8 @@ only documentation the model ever receives. `ToolInputShape` is therefore
 zod 4 also folds refinements into the schema rather than wrapping it: `.refine()`
 on an object returns the object, so the shape is always directly available and
 the `ZodEffects` unwrapping zod 3 needed is gone. What has not changed is that a
-refinement does not survive registration, because MCP takes the raw shape and the
-shape is only the field map - which is why `runOperation` re-validates against
+refinement does not survive registration, because the SDK is handed the raw shape and
+the shape is only the field map - which is why `runOperation` re-validates against
 the full schema.
 
 ## Never build a shell command out of a tool argument

@@ -7,9 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### ✨ Added
+
+- **A skill that ships with the server**: `refactoring-typescript`, served through MCP's Skills extension, so a client that supports it, such as Claude Code or VS Code, offers the skill without an install. It covers what the tools do not report: how to reach usages in files TypeScript has not loaded, such as tests outside `tsconfig.json` or another package of a monorepo, mock paths that go stale, moves that overwrite a file, and what to check before `cleanup_codebase` deletes anything.
+- **MCP 2026-07-28**: the server answers clients that open with `server/discover`. Clients that open with `initialize` are served as before.
+
 ### 🔧 Changed
 
+- **Breaking: Node.js 20 or later is required**: serving skills takes version 2 of the MCP SDK, which does not support Node.js 18.
+- **Input that the SDK rejects reads differently**: the message no longer starts with `MCP error -32602:` and names the parameter first, as in `Input validation error: Invalid arguments for tool refactoring: line: Invalid input: expected number, received string`. It still carries `isError`. A call to a tool that does not exist is now answered with a JSON-RPC error instead of a result with `isError`.
 - **The bundled TypeScript is now 6.0**: a project with no TypeScript of its own, or one on TypeScript 7, which ships no tsserver, had its edits computed by TypeScript 5.9. The server now ships 6.0.3, the newest release that still has tsserver.
+
+### ✅ Testing
+
+- The skill is read through the SDK's verifying client, and a test fails when it names a tool or an operation that does not exist. Another covers the `find_references` call it recommends for loading files outside `tsconfig.json`, so that a rename reaches them. The fresh-install test checks that the packed server serves it. A client that probes with `server/discover` and then falls back to `initialize` has a regression test.
 
 ## [3.1.0] - 2026-10-05
 

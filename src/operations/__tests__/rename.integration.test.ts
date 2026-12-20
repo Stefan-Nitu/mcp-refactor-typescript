@@ -14,7 +14,10 @@ import { RenameOperation } from '../rename.js';
 import { EditApplicator } from '../shared/edit-applicator.js';
 import { FileDiscovery } from '../shared/file-discovery.js';
 import { FileOperations } from '../shared/file-operations.js';
-import { createRenameOperation } from '../shared/operation-factory.js';
+import {
+  createFindReferencesOperation,
+  createRenameOperation,
+} from '../shared/operation-factory.js';
 import { TextPositionConverter } from '../shared/text-position-converter.js';
 import { TSServerGuard } from '../shared/tsserver-guard.js';
 import {
@@ -737,5 +740,44 @@ const result = oldName();`;
         }),
       );
     });
+  });
+
+  // skills/refactoring-typescript/SKILL.md tells agents to load skipped files this way
+  it('should rename usages outside tsconfig.json after find_references on a file nothing imports', async () => {
+    // Arrange
+    const storePath = join(testDir, 'src', 'store.ts');
+    const mainPath = join(testDir, 'src', 'main.ts');
+    const outsidePath = join(testDir, 'test', 'store.test.ts');
+    await mkdir(join(testDir, 'test'), { recursive: true });
+    await writeFile(storePath, 'export function load() {}\n', 'utf-8');
+    await writeFile(
+      mainPath,
+      "import { load } from './store.js';\nload();\nexport const main = 1;\n",
+      'utf-8',
+    );
+    await writeFile(
+      outsidePath,
+      "import { load } from '../src/store.js';\nload();\n",
+      'utf-8',
+    );
+    await createFindReferencesOperation(testServer!).execute({
+      filePath: mainPath,
+      line: 3,
+      text: 'main',
+    });
+
+    // Act
+    const response = await operation!.execute({
+      filePath: storePath,
+      line: 1,
+      text: 'load',
+      name: 'loadStore',
+    });
+
+    // Assert
+    expect(response.success).toBe(true);
+    expect(await readFile(outsidePath, 'utf-8')).toBe(
+      "import { loadStore } from '../src/store.js';\nloadStore();\n",
+    );
   });
 });

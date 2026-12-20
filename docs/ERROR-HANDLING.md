@@ -57,14 +57,14 @@ Input is checked in three places, and the first failure ends the call.
    server's handler, in plain text:
 
    ```
-   MCP error -32602: Input validation error: Invalid arguments for tool code_quality: Invalid option: expected one of "organize_imports"|"fix_all"|"remove_unused" at operation
+   Input validation error: Invalid arguments for tool code_quality: operation: Invalid option: expected one of "organize_imports"|"fix_all"|"remove_unused"
    ```
 
-   A relative path names the parameter (`at filePath`, `at files[1]`) and the server's
+   A relative path names the parameter (`filePath:`, `files.1:`) and the server's
    working directory:
 
    ```
-   MCP error -32602: Input validation error: Invalid arguments for tool code_quality: Must be an absolute path. A relative path would resolve against the server's own working directory (/path/to/server/cwd), which may be a different checkout than the one you are working in. at filePath
+   Input validation error: Invalid arguments for tool code_quality: filePath: Must be an absolute path. A relative path would resolve against the server's own working directory (/path/to/server/cwd), which may be a different checkout than the one you are working in.
    ```
 
 2. **`runOperation`, against the full tool schema.** This catches the cross-field

@@ -14,7 +14,9 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { Client } from '@modelcontextprotocol/client';
+import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 
 const repoRoot = process.cwd();
 
@@ -79,15 +81,11 @@ try {
     'export function greet(name: string): string {\n  return `hello ${name}`;\n}\n\ngreet("world");\n',
   );
 
-  const { Client } = await import(
-    pathToFileURL(require.resolve('@modelcontextprotocol/sdk/client/index.js')).href
-  );
-  const { StdioClientTransport } = await import(
-    pathToFileURL(require.resolve('@modelcontextprotocol/sdk/client/stdio.js')).href
-  );
-
   console.log('Renaming a symbol through the MCP protocol...');
-  const client = new Client({ name: 'smoke-test', version: '1.0.0' }, { capabilities: {} });
+  const client = new Client(
+    { name: 'smoke-test', version: '1.0.0' },
+    { versionNegotiation: { mode: 'auto' } },
+  );
   await client.connect(
     new StdioClientTransport({
       command: 'node',
@@ -106,6 +104,17 @@ try {
       name: 'salute',
     },
   });
+
+  // The skill files are outside dist/, so only a packed install shows that they ship
+  const skills = new SkillsClient(client);
+  const { skills: served } = await skills.list();
+  for (const skill of served) {
+    await skills.read(skill);
+    console.log(`Skill served and verified: ${skill.frontmatter.name}`);
+  }
+  if (served.length === 0) {
+    fail('the installed server serves no skills');
+  }
   await client.close();
 
   const result = JSON.parse(response.content[0].text);

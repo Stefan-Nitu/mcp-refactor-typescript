@@ -310,6 +310,63 @@ describe('MCP Protocol Contract', () => {
     expect(instructions.length).toBeLessThanOrEqual(2048);
   });
 
+  it('should serve a client that probes with server/discover, then falls back to initialize', async () => {
+    // Arrange
+    const serverPath = resolve(__dirname, '../../dist/index.js');
+    server = spawn('node', [serverPath], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    server.stdout?.on('data', (data) => {
+      stdoutData.push(data.toString());
+    });
+
+    const clientInfo = { name: 'test-client', version: '1.0.0' };
+    const messages = [
+      {
+        id: 1,
+        method: 'server/discover',
+        params: {
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientInfo': clientInfo,
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+        },
+      },
+      {
+        id: 2,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo,
+        },
+      },
+      { method: 'notifications/initialized' },
+      { id: 3, method: 'tools/list' },
+    ];
+
+    // Act
+    for (const message of messages) {
+      server.stdin?.write(
+        `${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`,
+      );
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+
+    // Assert
+    const toolList = stdoutData
+      .join('')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .find((response) => response.id === 3);
+
+    expect(toolList?.result?.tools).toHaveLength(groupedTools.length);
+  });
+
   it('should handle SIGTERM and exit gracefully within 5 seconds', async () => {
     // Arrange
     const serverPath = resolve(__dirname, '../../dist/index.js');

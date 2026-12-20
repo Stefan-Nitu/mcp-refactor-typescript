@@ -10,7 +10,7 @@ apply the edits tsserver returns to the files on disk and report each edit.
 MCP client
   │  stdio (JSON-RPC)
   ▼
-src/index.ts               McpServer + StdioServerTransport; builds the JSON response
+src/index.ts               McpServer behind serveStdio; builds the JSON response
   ▼
 src/tools/grouped-tools.ts runOperation(): full-schema validation, telemetry
   ▼
@@ -25,12 +25,16 @@ src/language-servers/typescript/tsserver-client.ts   TypeScriptServer
 tsserver (child process)
 ```
 
-1. `src/index.ts` registers the four tools from `groupedTools` and the
-   `operations://catalog` resource, then connects a `StdioServerTransport`. On every
-   call, the MCP SDK first validates the arguments against the tool's raw shape: types,
-   the `operation` enum, the fields every operation of that tool needs, and that each
-   path is absolute, a check the path fields carry themselves. Only then does it call
-   the server's handler.
+1. `createServer()` in `src/index.ts` builds an `McpServer` with the four tools from
+   `groupedTools`, the `operations://catalog` resource and the skills, and `serveStdio`
+   serves it. A client that opens with `server/discover` speaks MCP 2026-07-28; one that
+   opens with `initialize` speaks an earlier revision. `serveStdio` calls
+   `createServer()` again when a client probes with `server/discover` and then falls back
+   to `initialize`, so it has to return a new server each time. On every call, the MCP
+   SDK first validates the arguments against the tool's raw shape: types, the
+   `operation` enum, the fields every operation of that tool needs, and that each path
+   is absolute, a check the path fields carry themselves. Only then does it call the
+   server's handler.
 2. The handler calls `runOperation` in `src/tools/grouped-tools.ts`. It logs a
    telemetry event and validates the arguments again, this time against the full
    schema. The cross-field rules in `.superRefine()` and `.refine()` (`line` is required
@@ -257,6 +261,23 @@ starts, from `../../docs/OPERATIONS.md` relative to the compiled module. `src/in
 serves it as `operations://catalog` with MIME type `text/markdown`. The published
 package has to include `docs/OPERATIONS.md`, and editing that file changes what clients
 receive.
+
+## Skills
+
+`src/index.ts` loads every skill under `skills/` with the SDK's `loadSkills` when the
+server starts, from `../skills` relative to the compiled module, and passes the catalog
+to `createServer()` as an extension. The SDK lists the skills with a digest of each file
+(`skills/list`, `skills/get`) and serves the files as `skill://` resources. It skips a
+skill that breaks the format's rules, with a warning on stderr; a missing `skills/`
+directory stops the server from starting. The published package has to include `skills/`.
+`package.json` holds the SDK to patch releases (`~`), because the SDK says the
+`extensions` option may change in a minor one.
+
+A skill states how the tools behave, so it goes stale when they change.
+`src/__tests__/skills.contract.test.ts` fails when one names a tool or an operation that
+does not exist, and `rename.integration.test.ts` covers the `find_references` call that
+`refactoring-typescript` uses to load files outside `tsconfig.json`. The rest has to be
+checked by hand.
 
 ## Logging
 
