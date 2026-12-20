@@ -7,7 +7,7 @@ import {
   expect,
   it,
 } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { TypeScriptServer } from '../../language-servers/typescript/tsserver-client.js';
 import type { RenameFileOperation } from '../rename-file.js';
@@ -195,6 +195,28 @@ export const version = getVersion();`;
       expect(response.message).toContain('Rename file failed');
     });
 
+    it('should refuse a name that is already taken and change nothing', async () => {
+      // Arrange
+      const sourcePath = join(testDir, 'src', 'draft.ts');
+      const takenPath = join(testDir, 'src', 'final.ts');
+      await writeFile(sourcePath, 'export const draft = 1;\n', 'utf-8');
+      await writeFile(takenPath, 'export const final = 2;\n', 'utf-8');
+
+      // Act
+      const response = await operation!.execute({
+        sourcePath,
+        name: 'final.ts',
+      });
+
+      // Assert
+      expect(response.success).toBe(false);
+      expect(response.message).toContain(
+        `${takenPath}: the destination already exists`,
+      );
+      expect(await readFile(sourcePath, 'utf-8')).toContain('draft = 1');
+      expect(await readFile(takenPath, 'utf-8')).toContain('final = 2');
+    });
+
     it('should explain the missing parameter instead of dumping raw Zod output', async () => {
       // Arrange - destinationPath is the natural guess, but rename_file takes a
       // bare `name`
@@ -272,6 +294,23 @@ describe('service', () => {
       expect(response.success).toBe(true);
       expect(response.message).toContain('moved');
       expect(response.filesChanged).toEqual([]);
+    });
+
+    // On a case-insensitive disk the new name already finds the old file
+    it('should change only the case of a file name', async () => {
+      // Arrange
+      const sourcePath = join(testDir, 'src', 'user.ts');
+      await writeFile(sourcePath, 'export const user = 1;\n', 'utf-8');
+
+      // Act
+      const response = await operation!.execute({
+        sourcePath,
+        name: 'User.ts',
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await readdir(join(testDir, 'src'))).toEqual(['User.ts']);
     });
 
     it('should preserve file extension in newName', async () => {

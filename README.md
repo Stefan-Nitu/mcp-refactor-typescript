@@ -162,6 +162,9 @@ edits files also takes `preview`. `?` marks an optional parameter.
 | `cleanup_codebase` | `directory`, `deleteUnusedFiles`?, `entrypoints`? | Runs `organize_imports` on every `.ts` and `.tsx` file under `directory`, skipping `node_modules`, `dist` and dot-directories. With `deleteUnusedFiles: true` it first runs [tsr](https://github.com/line/tsr), which removes unused exports and **deletes files** not reachable from `entrypoints`. |
 | `restart_tsserver` | none | Stops tsserver and starts a new one. |
 
+An operation that moves or renames a file refuses a destination that already exists, in a
+preview too, and changes nothing.
+
 The extract operations generate a name when `name` is omitted. [docs/OPERATIONS.md](docs/OPERATIONS.md)
 has examples for each operation; clients can also read it from the server as the
 `operations://catalog` resource.
@@ -173,7 +176,7 @@ serves it through MCP's [Skills extension](https://modelcontextprotocol.io/exten
 A client that supports the extension offers the skill once the server is connected;
 there is nothing else to install. The skill covers what the tools do not report: how to
 reach usages in tests, scripts and other packages that TypeScript has not loaded, stale
-mock paths, moves that overwrite a file, and what to check before deleting dead code.
+mock paths, and what to check before deleting dead code.
 
 Claude Code 2.1.331 or later loads it when a task calls for it. To run it yourself, type
 `/mcp-refactor-typescript:refactoring-typescript`, starting with the name you gave the
@@ -338,7 +341,8 @@ to apply them.
 ```
 
 Each file keeps its name. The files move one after another, not as one transaction: if
-one fails, the others still move and the message lists the failure.
+one fails, the others still move and the message lists the failure. Of two files with the
+same name, the first moves and the second fails.
 
 ### Delete unused files
 

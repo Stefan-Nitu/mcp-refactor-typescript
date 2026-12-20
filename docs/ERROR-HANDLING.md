@@ -101,6 +101,10 @@ A call that passes validation can still fail:
 - TypeScript offers no refactor at that position, or not the one asked for; the message
   then lists the refactors it does offer.
 - A file cannot be read, reported as `<Operation> failed: ENOENT: …`.
+- A file would move onto a path that already exists: `Cannot move <source> to
+  <destination>: the destination already exists. Choose a path that is not taken.` Nothing
+  is changed, and a preview fails the same way. `batch_move_files` lists such a file among
+  the failed ones and moves the others.
 - `cleanup_codebase` finds no `.ts` or `.tsx` file under `directory`. With
   `deleteUnusedFiles`, it also fails when `directory` is not the project root (the
   message names the nearest directory with a `tsconfig.json`), when an entrypoint is not

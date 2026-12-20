@@ -8,7 +8,7 @@ import { z } from 'zod';
 import type { RefactorResult } from '../language-servers/typescript/tsserver-client.js';
 import { formatValidationError } from '../utils/validation-error.js';
 import type { FileDiscovery } from './shared/file-discovery.js';
-import type { FileMover } from './shared/file-mover.js';
+import { destinationTaken, type FileMover } from './shared/file-mover.js';
 import type { TSServerGuard } from './shared/tsserver-guard.js';
 
 type FileChanges = RefactorResult['filesChanged'];
@@ -50,6 +50,9 @@ export class BatchMoveFilesOperation {
       const projectStatus = await this.discovery.discoverRelatedFiles(files);
 
       const collected: MoveChanges[] = [];
+      // A preview moves nothing, so the disk cannot show that an earlier file
+      // of the batch takes the same path
+      const takenByBatch = new Set<string>();
       let successCount = 0;
       const errors: string[] = [];
 
@@ -58,13 +61,16 @@ export class BatchMoveFilesOperation {
         const destinationPath = join(targetFolder, fileName);
 
         try {
-          const result = await this.helper.performMove(
-            sourceFile,
-            destinationPath,
-            validated.preview,
-          );
+          const result = takenByBatch.has(destinationPath)
+            ? destinationTaken(sourceFile, destinationPath)
+            : await this.helper.performMove(
+                sourceFile,
+                destinationPath,
+                validated.preview,
+              );
 
           if (result.success) {
+            takenByBatch.add(destinationPath);
             successCount++;
             if (result.filesChanged) {
               collected.push({
@@ -109,9 +115,14 @@ Try:
 
       // Return preview if requested
       if (validated.preview) {
+        const message =
+          errors.length > 0
+            ? `Preview: Would move ${successCount} file(s), ${errors.length} would fail:\n${errors.join('\n')}`
+            : `Preview: Would move ${successCount} file(s) to ${basename(validated.targetFolder)}`;
+
         return {
           success: true,
-          message: `Preview: Would move ${successCount} file(s) to ${basename(validated.targetFolder)}${warningMessage}`,
+          message: message + warningMessage,
           filesChanged: allFilesChanged,
           preview: {
             filesAffected: successCount,

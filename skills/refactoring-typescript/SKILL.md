@@ -30,7 +30,6 @@ If nothing outside the file uses the code, run the operation and typecheck. Othe
 
 ## Traps
 
-- **Moving onto an existing file overwrites it**, and a preview does not say so. `batch_move_files` does the same to files that share a name, such as two `index.ts`: only the last one survives. Give those files different names first.
 - **Shorthand properties are renamed too**: renaming `user` to `account` turns `{ user }` into `{ account }`. Write `{ user: account }` if the object is returned, stored or sent.
 - **`text` picks the first whole-word match on the line.** If that is the wrong one, use another line where the symbol appears.
 - **Extraction only works on text within one line.** Extract longer blocks by hand.

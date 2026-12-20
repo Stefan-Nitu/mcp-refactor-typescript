@@ -119,6 +119,26 @@ console.error(result);`,
     expect(sourceExists).toBe(true);
   });
 
+  it('should stop when the destination already exists', async () => {
+    // Arrange
+    const sourcePath = join(testDir, 'src', 'service.ts');
+    const takenPath = join(testDir, 'src', 'new', 'service.ts');
+    await writeFile(sourcePath, 'export const moved = 1;\n', 'utf-8');
+    await writeFile(takenPath, 'export const kept = 2;\n', 'utf-8');
+
+    // Act
+    const response = await operation!.execute({
+      sourcePath,
+      destinationPath: takenPath,
+    });
+
+    // Assert
+    expect(response.success).toBe(false);
+    expect(response.message).toContain('the destination already exists');
+    expect(await readFile(sourcePath, 'utf-8')).toContain('moved = 1');
+    expect(await readFile(takenPath, 'utf-8')).toContain('kept = 2');
+  });
+
   it('should return error when source file does not exist', async () => {
     // Act
     const response = await operation!.execute({

@@ -227,7 +227,10 @@ checkout while an agent works in a git worktree).
 - **Names.** The extract operations take the name TypeScript generates (`newFunction`,
   `newLocal`); when the call passes `name`, a follow-up `rename` request renames it and
   the files are written again.
-- **File moves.** `FileMover` takes the import edits from `getEditsForFileRename`. In
+- **File moves.** `FileMover` refuses a destination that already exists before it asks for
+  any edit, unless it is the source itself, which is what a case-only rename finds on a
+  case-insensitive disk. A preview of `batch_move_files` also tracks the paths its own
+  files take. `FileMover` takes the import edits from `getEditsForFileRename`. In
   the files those edits touch, `StringLiteralPathUpdater` adds edits for string
   literals outside `import`/`export` lines that hold the old relative path (`vi.mock`,
   `jest.mock`, `require`). `FileMover` then writes the edited files, creates the

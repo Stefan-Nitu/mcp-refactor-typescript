@@ -31,6 +31,7 @@ Result: Updates all imports from './service.js' to './api-service.js'
 ```
 
 `name` is a bare filename. To move a file to another directory, use move_file.
+A name that is already taken is refused, and nothing changes.
 
 ### move_file
 **What**: Move file to different directory with automatic import path updates
@@ -47,9 +48,12 @@ Input: {
 Result: Updates all imports from '../old/service.js' to '../new/service.js'
 ```
 
+A destination that already exists is refused, and nothing changes.
+
 ### batch_move_files
 **What**: Move several files into one folder with import updates
 **Not atomic**: Files move one at a time. A file that fails is reported and the others still move
+**Same names**: A file is not moved onto an existing one. Of two files with the same name, such as two `index.ts`, only the first moves
 
 **Example**: Reorganize utilities
 ```typescript

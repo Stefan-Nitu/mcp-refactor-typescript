@@ -2,6 +2,7 @@
  * Helper for performing file moves with TypeScript import updates
  */
 
+import { lstatSync } from 'node:fs';
 import { mkdir, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type {
@@ -13,6 +14,34 @@ import { logger } from '../../utils/logger.js';
 import { EditApplicator } from './edit-applicator.js';
 import { FileOperations } from './file-operations.js';
 import { StringLiteralPathUpdater } from './string-literal-path-updater.js';
+
+export function destinationTaken(
+  sourcePath: string,
+  destinationPath: string,
+): RefactorResult {
+  return {
+    success: false,
+    message: `Cannot move ${sourcePath} to ${destinationPath}: the destination already exists. Choose a path that is not taken.`,
+    filesChanged: [],
+  };
+}
+
+/**
+ * Asked before every move, because `rename()` overwrites a file without a word.
+ * File ids are read as bigints: those of NTFS do not fit in a number, and two
+ * files rounded to one id would look like the same file.
+ */
+function isTaken(sourcePath: string, destinationPath: string): boolean {
+  const destination = lstatSync(destinationPath, {
+    bigint: true,
+    throwIfNoEntry: false,
+  });
+  if (!destination) return false;
+
+  // On a case-insensitive disk, user.ts itself is found at User.ts
+  const source = lstatSync(sourcePath, { bigint: true });
+  return destination.ino !== source.ino || destination.dev !== source.dev;
+}
 
 export class FileMover {
   constructor(
@@ -27,6 +56,10 @@ export class FileMover {
     destinationPath: string,
     preview?: boolean,
   ): Promise<RefactorResult> {
+    if (isTaken(sourcePath, destinationPath)) {
+      return destinationTaken(sourcePath, destinationPath);
+    }
+
     const edits = await this.tsServer.sendRequest<TSFileEdit[]>(
       'getEditsForFileRename',
       {

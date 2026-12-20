@@ -9,7 +9,7 @@ import {
 } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { TypeScriptServer } from '../../language-servers/typescript/tsserver-client.js';
 import type { MoveFileOperation } from '../move-file.js';
 import { createMoveFileOperation } from '../shared/operation-factory.js';
@@ -330,6 +330,40 @@ export const rule = (): Result => ({ ok: true });`,
       "from '../result.js'",
     );
   });
+
+  for (const preview of [false, true]) {
+    it(`should refuse a destination that already exists and change nothing (preview: ${preview})`, async () => {
+      // Arrange
+      const sourcePath = join(testDir, 'src', 'utils.ts');
+      const takenPath = join(testDir, 'src', 'helpers', 'utils.ts');
+      const mainPath = join(testDir, 'src', 'main.ts');
+      const files = {
+        [sourcePath]: 'export const moved = 1;\n',
+        [takenPath]: 'export const kept = 2;\n',
+        [mainPath]: "import { moved } from './utils.js';\nvoid moved;\n",
+      };
+      await mkdir(dirname(takenPath), { recursive: true });
+      for (const [path, content] of Object.entries(files)) {
+        await writeFile(path, content, 'utf-8');
+      }
+
+      // Act
+      const response = await operation!.execute({
+        sourcePath,
+        destinationPath: takenPath,
+        preview,
+      });
+
+      // Assert
+      expect(response.success).toBe(false);
+      expect(response.message).toContain(
+        `${takenPath}: the destination already exists`,
+      );
+      for (const [path, content] of Object.entries(files)) {
+        expect(await readFile(path, 'utf-8')).toBe(content);
+      }
+    });
+  }
 
   it('should explain the missing parameter instead of dumping raw Zod output', async () => {
     // Act

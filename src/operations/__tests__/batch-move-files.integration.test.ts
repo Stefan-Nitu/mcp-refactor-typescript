@@ -444,6 +444,62 @@ export const run = (): Result => rule();`,
     expect(consumerContent).toContain("from './core/rules/result.js'");
   });
 
+  describe('two files with the same name', () => {
+    const firstPath = join(testDir, 'src', 'a', 'index.ts');
+    const secondPath = join(testDir, 'src', 'b', 'index.ts');
+    const mainPath = join(testDir, 'src', 'main.ts');
+    const targetFolder = join(testDir, 'src', 'all');
+    const conflict = `Cannot move ${secondPath} to ${join(targetFolder, 'index.ts')}: the destination already exists`;
+
+    beforeEach(async () => {
+      await mkdir(join(testDir, 'src', 'a'), { recursive: true });
+      await mkdir(join(testDir, 'src', 'b'), { recursive: true });
+      await writeFile(firstPath, 'export const first = 1;\n', 'utf-8');
+      await writeFile(secondPath, 'export const second = 2;\n', 'utf-8');
+      await writeFile(
+        mainPath,
+        "import { first } from './a/index.js';\nimport { second } from './b/index.js';\nvoid [first, second];\n",
+        'utf-8',
+      );
+    });
+
+    it('should move the first and leave the second where it is', async () => {
+      // Act
+      const response = await operation!.execute({
+        files: [firstPath, secondPath],
+        targetFolder,
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(response.message).toContain('1 failed');
+      expect(response.message).toContain(conflict);
+      expect(await readFile(join(targetFolder, 'index.ts'), 'utf-8')).toContain(
+        'first = 1',
+      );
+      expect(await readFile(secondPath, 'utf-8')).toContain('second = 2');
+      const main = await readFile(mainPath, 'utf-8');
+      expect(main).toContain("import { first } from './all/index.js'");
+      expect(main).toContain("import { second } from './b/index.js'");
+    });
+
+    it('should report the same conflict in a preview', async () => {
+      // Act
+      const response = await operation!.execute({
+        files: [firstPath, secondPath],
+        targetFolder,
+        preview: true,
+      });
+
+      // Assert
+      expect(response.message).toContain('1 would fail');
+      expect(response.message).toContain(conflict);
+      expect(response.filesChanged.flatMap(({ edits }) => edits)).toHaveLength(
+        1,
+      );
+    });
+  });
+
   describe('preview', () => {
     it('should not touch the filesystem', async () => {
       // Arrange
