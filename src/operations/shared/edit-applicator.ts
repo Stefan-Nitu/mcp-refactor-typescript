@@ -13,6 +13,19 @@ interface FileChanges {
   edits: FileEdit[];
 }
 
+/**
+ * tsserver can put the end of a file that ends in a line break past that break
+ * on the last line. Here that is the start of the empty line after it.
+ */
+function toIndexes(
+  lines: string[],
+  { line, offset }: TSTextChange['start'],
+): [line: number, column: number] {
+  return offset > lines[line - 1].length + 1
+    ? [line, 0]
+    : [line - 1, offset - 1];
+}
+
 export class EditApplicator {
   sortEdits(changes: TSTextChange[]): TSTextChange[] {
     return changes
@@ -45,10 +58,8 @@ export class EditApplicator {
     const result = [...lines];
 
     for (const change of changes) {
-      const startLine = change.start.line - 1;
-      const endLine = change.end.line - 1;
-      const startOffset = change.start.offset - 1;
-      const endOffset = change.end.offset - 1;
+      const [startLine, startOffset] = toIndexes(lines, change.start);
+      const [endLine, endOffset] = toIndexes(lines, change.end);
 
       if (startLine === endLine) {
         result[startLine] =
@@ -77,10 +88,8 @@ export class EditApplicator {
     const edits: FileEdit[] = [];
 
     for (const change of changes) {
-      const startLine = change.start.line - 1;
-      const endLine = change.end.line - 1;
-      const startOffset = change.start.offset - 1;
-      const endOffset = change.end.offset - 1;
+      const [startLine, startOffset] = toIndexes(originalLines, change.start);
+      const [endLine, endOffset] = toIndexes(originalLines, change.end);
 
       const oldText =
         startLine === endLine
@@ -94,8 +103,8 @@ export class EditApplicator {
             );
 
       edits.push({
-        line: change.start.line,
-        column: change.start.offset,
+        line: startLine + 1,
+        column: startOffset + 1,
         old: oldText,
         new: change.newText,
       });

@@ -2,6 +2,7 @@
  * Move to file operation handler
  */
 
+import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import { z } from 'zod';
@@ -68,7 +69,16 @@ export class MoveToFileOperation {
       const guardResult = await this.tsServerGuard.ensureReady();
       if (guardResult) return guardResult;
 
+      const resolvedDestination = destinationPath
+        ? this.fileOps.resolvePath(destinationPath)
+        : undefined;
+
       await this.tsServer.openFile(filePath);
+      // tsserver hears late of a change to a file it does not have open, and
+      // would place the symbol by the text from before the previous move
+      if (resolvedDestination && existsSync(resolvedDestination)) {
+        await this.tsServer.openFile(resolvedDestination);
+      }
 
       const refactors = (await this.tsServer.sendRequest(
         'getApplicableRefactors',
@@ -132,10 +142,6 @@ Tips:
       await this.formatConfigurator.configureForFile(filePath, lines);
 
       await this.specifierPreference.configureForFile(filePath);
-
-      const resolvedDestination = destinationPath
-        ? this.fileOps.resolvePath(destinationPath)
-        : undefined;
 
       const edits = await this.tsServer.sendRequest<TSRefactorEditInfo>(
         'getEditsForRefactor',

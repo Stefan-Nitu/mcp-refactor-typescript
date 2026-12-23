@@ -448,6 +448,42 @@ export const DEFAULTS: Config = { port: 3000 };
 `);
   });
 
+  it('should place a symbol by what the move before it wrote to the destination', async () => {
+    // Arrange - tsserver watches the files it does not have open, and on a busy
+    // machine hears of a write only after the next move. Polling makes it late
+    // every time
+    await testServer!.sendRequest('configure', {
+      watchOptions: { watchFile: 'FixedPollingInterval' },
+    });
+    const sourcePath = join(testDir, 'src', 'shapes.ts');
+    const destPath = join(testDir, 'src', 'geometry.ts');
+    await writeFile(
+      sourcePath,
+      `export const first = 1;
+export const second = 2;
+export const third = 3;
+`,
+      'utf-8',
+    );
+
+    // Act
+    for (const text of ['first', 'second', 'third']) {
+      const response = await operation!.execute({
+        filePath: sourcePath,
+        line: 1,
+        text,
+        destinationPath: destPath,
+      });
+      expect(response.success).toBe(true);
+    }
+
+    // Assert
+    expect(await readFile(destPath, 'utf-8')).toBe(`export const first = 1;
+export const second = 2;
+export const third = 3;
+`);
+  });
+
   it('should write the moved declaration with the source indentation', async () => {
     // Arrange - two-space body, declaration flush against the left margin
     const sourcePath = join(testDir, 'src', 'indent-source.ts');

@@ -163,6 +163,9 @@ and complete:
   it only updates files that `tsconfig.json` includes. When indexing had
   not finished or the scan timed out, `rename` and the file moves end their message
   with a warning.
+- `move_to_file` opens its destination as well, when that exists. tsserver watches the
+  files it does not have open and can hear of a write only after the next request, so of
+  several moves in a row, one was placed by the text from before the previous one.
 - After a file move, `FileMover` closes the old path, opens the new one and reloads
   every file it edited, so the next move in `batch_move_files` is computed against the
   moved layout.
@@ -203,7 +206,9 @@ checkout while an agent works in a git worktree).
   with 1-based lines and offsets. `FileOperations` reads a file as an array of lines.
   `EditApplicator.sortEdits()` orders the changes bottom-up (for equal starts, the wider
   range first), and `applyEdits()` splices them in, so each change's position is still
-  valid when it is applied. `buildFileChanges()` records every change as
+  valid when it is applied. tsserver can give the end of a file as a position past the
+  last line break; both methods read it as the start of the empty line after it.
+  `buildFileChanges()` records every change as
   `{ line, column, old, new }` against the original text; that is what the response
   reports in `filesChanged`.
 - **fix_all rounds.** `fix_all` applies one fix per round. The fixes tsserver offers for

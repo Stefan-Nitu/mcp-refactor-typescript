@@ -313,6 +313,36 @@ describe('EditApplicator', () => {
       expect(result.edits).toHaveLength(2);
     });
   });
+  describe('position past the last line break', () => {
+    // tsserver gives the end of 'one\ntwo\n' as line 2, offset 5
+    const end = { line: 2, offset: 5 };
+    const lines = ['one', 'two', ''];
+
+    it('should insert below the last line', () => {
+      // Arrange
+      const changes = [{ start: end, end, newText: 'three\n' }];
+
+      // Act
+      const result = applicator.applyEdits(lines, changes);
+
+      // Assert
+      expect(result.join('\n')).toBe('one\ntwo\nthree\n');
+    });
+
+    it('should remove the last line together with its break', () => {
+      // Arrange
+      const changes = [{ start: { line: 2, offset: 1 }, end, newText: '' }];
+
+      // Act
+      const result = applicator.applyEdits(lines, changes);
+      const reported = applicator.buildFileChanges(lines, changes, 'a.ts');
+
+      // Assert
+      expect(result.join('\n')).toBe('one\n');
+      expect(reported.edits[0].old).toBe('two\n');
+    });
+  });
+
   describe('insertion at the start of a removed range', () => {
     // move_to_file emits exactly this pair: the import for the symbol that is
     // leaving, and the deletion of the declaration, both anchored at 1:1
