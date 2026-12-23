@@ -25,8 +25,9 @@ rename-file` runs one case, `--ablation none` skips the runs without the server,
 The report is in `cases/results/<timestamp>/report.html`.
 
 - `WITH` is the score with the server, `W/OUT` the score when Claude has to edit by hand.
-- `used-server` and `used-infer-return-type` cannot pass without the server, so they are
-  reported but not scored. `return-types` only counts as passed if the second one passes.
+- `used-server` and `used-infer-return-type` cannot pass without the server. When the runs
+  without it are included, they are reported but not scored; with `--ablation none` they
+  are scored. `return-types` only counts as passed if the second one passes.
 
 ## Layout
 

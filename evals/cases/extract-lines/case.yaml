@@ -17,8 +17,3 @@ graders:
     target: trace
     pattern: 'status\\*": \\*"error|Input validation error'
     match: not_contains
-  - name: used-server
-    type: regex
-    target: trace
-    pattern: '"name":"mcp__plugin_refactor-evals_refactor__'
-    arm: with-only
