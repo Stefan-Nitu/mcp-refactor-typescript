@@ -106,9 +106,11 @@ const absolutePath = z.string().refine(isAbsolute, {
 export const fileOperationsTool: GroupedTool = {
   name: 'file_operations',
   title: 'File Operations',
-  description: `Rename/move TypeScript files - auto-updates ALL imports (<1s, 47 refs across 12 files).
+  description: `Rename/move TypeScript files and update the imports that point at them, also in tests and scripts that tsconfig.json leaves out.
 
-vs Edit/Bash: They break imports. This catches dynamic imports, mocks, re-exports.
+vs Edit/Bash: They break imports. This also updates re-exports, dynamic imports and relative vi.mock/jest.mock paths.
+
+Not updated: other packages in a monorepo, mock paths that go through an alias or a folder's index, and the mock paths inside a file moved to another folder. Search for those afterwards.
 
 Use when: Renaming/moving TS/JS files. Always use this, not mv/Edit.`,
   annotations: {
@@ -189,9 +191,9 @@ Use when: Renaming/moving TS/JS files. Always use this, not mv/Edit.`,
 export const codeQualityTool: GroupedTool = {
   name: 'code_quality',
   title: 'Code Quality',
-  description: `Fix ALL TypeScript errors + organize imports + remove unused (<1s, 20+ issues).
+  description: `Fix the TypeScript errors that have a quick fix + organize imports + remove unused code in one file.
 
-vs Manual: Compiler-verified, preserves side-effects, finds hidden issues.
+vs Manual: Compiler-verified, preserves side-effects, finds hidden issues. An error without a quick fix, such as a wrong type, stays, and the result does not list it: typecheck afterwards.
 
 Use when: After refactoring or before commits. Use proactively.`,
   annotations: {
@@ -221,11 +223,13 @@ Use when: After refactoring or before commits. Use proactively.`,
 export const refactoringTool: GroupedTool = {
   name: 'refactoring',
   title: 'Refactoring',
-  description: `Rename symbols, extract functions, or move symbols to files (auto-updates imports).
+  description: `Rename symbols, extract functions, constants or variables, move symbols to files (auto-updates imports), or write out inferred return types.
 
-vs Edit: Updates ALL refs (imports, JSDoc, dynamic imports). Impossible by hand.
+vs Edit: rename updates every reference under the folder of tsconfig.json (imports, JSDoc, dynamic imports), also in tests and scripts that tsconfig.json leaves out.
 
-Use when: Renaming, extracting, or moving symbols between files. Always use this.`,
+Not updated: other packages in a monorepo and, by move_to_file, the tests and scripts that tsconfig.json leaves out. Search for those afterwards.
+
+Use when: Renaming, extracting, or moving symbols between files, or adding return types. Always use this.`,
   annotations: {
     readOnlyHint: false,
     destructiveHint: false,
@@ -249,8 +253,17 @@ Use when: Renaming, extracting, or moving symbols between files. Always use this
         OperationName.INFER_RETURN_TYPE,
       ]),
       filePath: absolutePath.describe('Absolute path of the file to act on.'),
-      line: z.number().int().positive('Line must be a positive integer'),
-      text: z.string().min(1, 'Text cannot be empty'),
+      line: z
+        .number()
+        .int()
+        .positive('Line must be a positive integer')
+        .describe('1-based line the text is on.'),
+      text: z
+        .string()
+        .min(1, 'Text cannot be empty')
+        .describe(
+          'Exact text to act on, within one line: the name of the symbol, or the expression to extract. The first whole-word match on the line is used. A block of several lines cannot be extracted: edit it by hand. For infer_return_type on an arrow function, pass its parameter list, e.g. "(id: string)" or "()", not its name.',
+        ),
       name: z
         .string()
         .optional()
@@ -287,7 +300,7 @@ export const workspaceTool: GroupedTool = {
   title: 'Workspace',
   description: `Find references (type-aware) | Cleanup | Move+organize+fix | Restart tsserver.
 
-vs grep: Finds dynamic imports, JSDoc, type-only imports grep misses. ⚠️ Can DELETE.
+vs grep: Follows a symbol that a re-export renames, and skips comments, strings and other symbols with the same name. Does not search other packages in a monorepo. ⚠️ Can DELETE.
 
 Use when: Before renaming/refactoring. Use find_references first to see impact.`,
   annotations: {

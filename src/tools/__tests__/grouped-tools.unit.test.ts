@@ -33,6 +33,16 @@ describe('Grouped Tools Schema Validation', () => {
         expect(shape.filePath.description).toMatch(/absolute path/i);
         expect(shape.destinationPath.description).toMatch(/absolute path/i);
       });
+
+      // evals/ showed Claude guessing wrong on both limits, every time
+      it('should say what line and text can select', () => {
+        // Act & Assert
+        expect(shape.line.description).toMatch(/1-based/i);
+        expect(shape.text.description).toMatch(/one line/i);
+        expect(shape.text.description).toMatch(
+          /infer_return_type.*arrow function.*parameter list/i,
+        );
+      });
     });
 
     describe('Common Required Fields', () => {

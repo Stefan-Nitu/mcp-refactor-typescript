@@ -49,9 +49,8 @@ describe('Grouped Tools Integration', () => {
       });
     });
 
-    it('should have optimized descriptions under 300 characters', () => {
+    it('should say when to use each tool', () => {
       groupedTools.forEach((tool) => {
-        expect(tool.description.length).toBeLessThan(300);
         expect(tool.description).toContain('Use when');
       });
     });
