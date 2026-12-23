@@ -665,6 +665,33 @@ export function gamma() { return 'c'; }`;
     expect(targetContent).toContain('function beta');
   });
 
+  it.each([
+    ['an empty file', ''],
+    ['a file with only a comment', '// Settings\n'],
+  ])('should move code into %s', async (_, existing) => {
+    // Arrange
+    const sourcePath = join(testDir, 'src', 'utils.ts');
+    const destPath = join(testDir, 'src', 'config.ts');
+    const moved = `export function move() {
+  return 'moved';
+}
+`;
+    await writeFile(sourcePath, `${moved}\nexport const last = 1;\n`, 'utf-8');
+    await writeFile(destPath, existing, 'utf-8');
+
+    // Act
+    const response = await operation!.execute({
+      filePath: sourcePath,
+      line: 1,
+      text: 'move',
+      destinationPath: destPath,
+    });
+
+    // Assert - the blank line above it comes from TypeScript
+    expect(response.success).toBe(true);
+    expect(await readFile(destPath, 'utf-8')).toBe(`${existing}\n${moved}`);
+  });
+
   describe('includeHelpers', () => {
     const sourcePath = join(testDir, 'src', 'utils.ts');
     const destPath = join(testDir, 'src', 'config.ts');
@@ -717,6 +744,7 @@ export const slug = 1;
         `export interface Config {
   port: number;
 }
+
 const DEFAULTS: Config = { port: 3000 };
 
 export function parseConfig(source: string): Config {
@@ -725,6 +753,47 @@ export function parseConfig(source: string): Config {
 `,
       );
     });
+
+    it.each([
+      ['a new file', ''],
+      ['an existing file', 'export const host = 1;\n'],
+    ])(
+      'should keep the spacing between declarations that move to %s',
+      async (_, existing) => {
+        // Arrange - TypeScript drops most of these blank lines, and adds one
+        // after the comment behind LIMIT
+        const moved = `export interface Config {
+  port: number;
+}
+
+const DEFAULTS: Config = { port: 3000 };
+
+
+// Both are for slow networks
+const LIMIT = 30; // in seconds
+const RETRIES = 2;
+
+/** Fails on invalid JSON */
+export function parseConfig(source: string): Config;
+export function parseConfig(source: null): undefined;
+export function parseConfig(source: string | null) {
+  if (source === null) return undefined;
+  return { ...DEFAULTS, timeout: LIMIT * RETRIES, ...JSON.parse(source) };
+}
+`;
+        if (existing) await writeFile(destPath, existing, 'utf-8');
+
+        // Act
+        const response = await moveFrom(
+          `${moved}\nexport const last = 1;\n`,
+          'parseConfig',
+        );
+
+        // Assert
+        expect(response.success).toBe(true);
+        expect(await readFile(destPath, 'utf-8')).toBe(existing + moved);
+      },
+    );
 
     it('should leave the code between the helpers where it is', async () => {
       // Arrange
@@ -1067,6 +1136,37 @@ export const last = [a, b, others];
 `);
       expect(destination).toContain("import { a, others } from './utils.js';");
     });
+
+    it.each([
+      ['large', 'const a = 1\nconst b = 2\nconst c = 3\nconst d = 4\n'],
+      ['small', ''],
+    ])(
+      'should not add semicolons to a %s file without any',
+      async (_, statements) => {
+        await writeFile(
+          join(testDir, 'src', 'config.ts'),
+          'export function host() {}\n',
+          'utf-8',
+        );
+
+        const { destination } =
+          await afterMoving(`import { port } from './port.js'
+
+export function move() {
+  return { port }
+}
+
+${statements}export const last = 1
+`);
+
+        expect(destination).toEndWith(`
+export function host() {}
+export function move() {
+  return { port }
+}
+`);
+      },
+    );
 
     it('should keep exporting a symbol that the file has in an export list', async () => {
       const { source, destination } = await afterMoving(`function move() {

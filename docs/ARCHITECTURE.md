@@ -218,7 +218,9 @@ checkout while an agent works in a git worktree).
   the source for tsserver (`openFileWithContent()`). In it, all that moves is blanked out
   in place and repeated at the end: that is one range, and everything that stays keeps its
   position. The edit that deletes the range becomes one for each declaration in the file
-  itself.
+  itself. TypeScript drops some blank lines between the declarations and adds others, but
+  it keeps comments. So a comment between two of them says how many line breaks belong
+  there, and is replaced by them in the code that TypeScript returns.
 - **Helpers.** With `includeHelpers`, `shared/helper-finder.ts` collects the declarations
   in the file that the symbol uses, itself or through another, and asks tsserver for the
   `references` of each. One that anything else uses stays, and so does what only that one

@@ -96,18 +96,23 @@ export async function copyForMove(
     replace(start, text.slice(start, end).replace(/\S/g, ' '));
   }
 
-  // Also keeps a comment that stays from being taken for one of the first part
-  const usedByRest = `void ([${byRest.values}]${byRest.types.length > 0 ? ` as [${byRest.types}]` : ''});`;
+  // Neither has a semicolon, or TypeScript can take the file for one that uses
+  // them. The first also keeps a comment that stays from being taken for one of
+  // the first part
+  const usedByRest = `if ([${byRest.values}]${byRest.types.length > 0 ? ` as [${byRest.types}]` : ''}) {}`;
   const usedByMoved =
-    byMoved.length > 0 ? `void [${byMoved.join(', ')}];` : undefined;
+    byMoved.length > 0 ? `void [${byMoved.join(', ')}]` : undefined;
 
   const before = `${rest}\n${usedByRest}\n`;
-  // Spaced as in the file, except above a comment: TypeScript would print that
-  // blank line below the comment
+  // TypeScript drops some blank lines between the parts and adds others, but it
+  // keeps comments. So one above each part says how many line breaks go there
   const block = parts.map(({ start, end }, index) => {
-    const spaced =
-      index > 0 && text[start] !== '/' && /\n\s*\n$/.test(text.slice(0, start));
-    return (spaced ? '\n' : '') + text.slice(start, end);
+    const part = text.slice(start, end);
+    if (index === 0) return part;
+    const above = text.slice(0, start);
+    const space = above.slice(above.trimEnd().length);
+    const lineBreaks = Math.max(1, space.split('\n').length - 1);
+    return `//<gap ${lineBreaks}>\n${part}`;
   });
   const copy =
     before + [...block, ...(usedByMoved ? [usedByMoved] : [])].join('\n');
@@ -133,14 +138,15 @@ export async function copyForMove(
           return {
             ...edit,
             textChanges: edit.textChanges.map((change) => {
+              const newText = fillGaps(change.newText);
               const [before, after] = usedByMoved
-                ? splitAtLast(change.newText, usedByMoved)
-                : [change.newText];
-              if (after === undefined) return change;
+                ? splitAtLast(newText, usedByMoved)
+                : [newText];
+              if (after === undefined) return { ...change, newText };
               isClean = true;
               return {
                 ...change,
-                newText: before + after.replace(/^\r?\n/, ''),
+                newText: before + after.replace(/^;?(\r?\n)?/, ''),
               };
             }),
           };
@@ -165,6 +171,14 @@ export async function copyForMove(
       return restored;
     },
   };
+}
+
+/** Turns the comments between the parts back into the space they stand for */
+function fillGaps(printed: string): string {
+  return printed.replace(
+    /\s*\/\/<gap (\d+)>(\r?\n)\s*/g,
+    (_, count: string, lineBreak: string) => lineBreak.repeat(Number(count)),
+  );
 }
 
 function splitAtLast(text: string, separator: string): [string, string?] {

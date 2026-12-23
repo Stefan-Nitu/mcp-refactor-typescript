@@ -63,21 +63,34 @@ function read() {
 
   it('should keep overloads as close to each other as they are', async () => {
     // Arrange
-    const overloads = `export function pick(key: 'a'): number;
+    const moved = `const table = {};
+
+export function pick(key: 'a'): number;
 export function pick(key: string): string;
 export function pick(key: string) {
   return table[key];
 }`;
-
-    // Act
     const copy = await copyFor(
       'pick',
-      `const table = {};\n\n${overloads}\n\nexport const last = 1;\n`,
+      `${moved}\n\nexport const last = 1;\n`,
       true,
     );
+    const at = { line: 1, offset: 1 };
+    const newText = copy!.text
+      .split('\n')
+      .slice(copy!.range.startLine - 1)
+      .join('\n');
+
+    // Act
+    const [restored] = copy!.restore([
+      {
+        fileName: '/config.ts',
+        textChanges: [{ start: at, end: at, newText }],
+      },
+    ]);
 
     // Assert
-    expect(copy?.text).toEndWith(`const table = {};\n\n${overloads}`);
+    expect(restored.textChanges[0].newText).toBe(moved);
   });
 
   describe('for uses that TypeScript overlooks', () => {
@@ -110,7 +123,7 @@ exports.move = move;
       ]);
       expect(lines[9]).toBe('exports.____ = move;');
       expect(copy!.text).toEndWith(
-        '\nfunction move() {\n  return { a, b };\n}\nvoid [a, b];',
+        '\nfunction move() {\n  return { a, b };\n}\nvoid [a, b]',
       );
     });
 

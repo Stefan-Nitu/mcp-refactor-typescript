@@ -15,13 +15,14 @@ interface FileChanges {
 
 /**
  * tsserver can put the end of a file that ends in a line break past that break
- * on the last line. Here that is the start of the empty line after it.
+ * on the last line. Here that is the start of the empty line after it, unless
+ * there is none: to a file without statements, it adds code one past the end.
  */
 function toIndexes(
   lines: string[],
   { line, offset }: TSTextChange['start'],
 ): [line: number, column: number] {
-  return offset > lines[line - 1].length + 1
+  return line < lines.length && offset > lines[line - 1].length + 1
     ? [line, 0]
     : [line - 1, offset - 1];
 }
