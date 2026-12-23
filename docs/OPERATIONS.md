@@ -17,7 +17,8 @@ Calls run one at a time: a call sent while another is running waits for it to fi
 
 ### rename_file
 **What**: Rename a file in its directory with automatic import path updates
-**Safe**: All importing files automatically updated
+**Reach**: Files under the folder of the nearest `tsconfig.json`, including tests and scripts its `include` leaves out. Not other packages of a monorepo
+**Mocks**: Updates `vi.mock` and `jest.mock` paths written relative to the file, not those that go through an alias or a folder's index
 
 **Example**: Rename service.ts to api-service.ts
 ```typescript
@@ -35,7 +36,7 @@ A name that is already taken is refused, and nothing changes.
 
 ### move_file
 **What**: Move file to different directory with automatic import path updates
-**Safe**: All importing files automatically updated
+**Reach and mocks**: As in rename_file. The mock paths inside the moved file itself are not updated
 
 **Example**: Move src/old/service.ts → src/new/service.ts
 ```typescript
@@ -123,6 +124,7 @@ import './styles.css';               // Side-effect import kept
 ### rename
 **What**: TypeScript-aware symbol renaming with automatic import/export updates
 **vs Edit**: Updates every reference, including imports, re-exports and type references
+**Reach**: Files under the folder of the nearest `tsconfig.json`, including tests and scripts its `include` leaves out. Not other packages of a monorepo
 **vs grep/sed**: Compiler-aware, prevents breaking references. Comments and strings are left alone
 
 **Example**: Rename 'calculateSum' to 'computeSum'
@@ -217,7 +219,7 @@ export function measure(radius: number) {
 
 ### move_to_file
 **What**: Move a top-level symbol to another file with automatic import updates
-**vs Edit**: Updates all imports/exports across the codebase automatically
+**vs Edit**: Updates the imports in every file that `tsconfig.json` includes. Tests and scripts it leaves out, and other packages of a monorepo, keep the old path
 
 **Example**: Move `parseConfig` to a dedicated file
 ```typescript
@@ -277,7 +279,8 @@ export function getData(): { name: string; count: number; } {
 ## Workspace
 
 ### find_references
-**What**: Find ALL usages with type-aware analysis
+**What**: Find usages with type-aware analysis
+**Reach**: Files under the folder of the nearest `tsconfig.json`, including tests and scripts its `include` leaves out. Not other packages of a monorepo
 **vs grep**: Follows imports, re-exports and type-only imports, and skips unrelated text with the same name
 
 **Example**: Find references to 'helper' function

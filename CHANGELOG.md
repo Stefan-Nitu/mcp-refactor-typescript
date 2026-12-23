@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 🐛 Fixed
 
 - **Moving a file corrupted dynamic imports of it**: tsserver updates `import('./util.js')` itself, and the mock path updater then edited the same text again, so unless the new name had the same length the result was `import('./mathematics.jstics.js')`, or lost its closing quote, and the call reported success. `rename_file`, `move_file`, `batch_move_files` and `refactor_module` were affected. A path tsserver already edits is now left to it.
+- **`rename`, `find_references` and the file moves missed tests and scripts outside `tsconfig.json`**: the files its `include` leaves out were only looked for when nothing inside the project imported the target, so one import inside was enough to leave every test with the old name, and the call reported success without a warning. They are now always looked for. Only those whose text contains the module's name or the symbol are loaded, because loading all 2,000 tests of a large project made the first rename take 18 seconds; it now takes 1.7. Moving a batch there went from 31 seconds to 3.4.
+- **Mock paths were left on the old file**: `vi.mock('./service')` and `vi.mock('./service.ts')` were not recognised, only paths ending in `.js`, and a file that mocks a module without importing it was never looked at. Both are now updated. Without `.js` a path counts only in a call that takes a module, so a link such as `href="./service"` is left alone.
 
 ## [4.0.0] - 2026-12-20
 

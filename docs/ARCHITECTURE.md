@@ -152,10 +152,15 @@ and complete:
   none.
 - `FileDiscovery.discoverRelatedFiles()` runs before `rename`, `find_references` and the
   file moves. It opens the target files and every file tsserver reports as importing
-  them (`fileReferences`). When tsserver reports none, it asks `projectInfo` for the
-  project's `tsconfig.json` and file list, scans the `tsconfig.json`'s directory for
-  source files the project does not list (skipping `node_modules`, dot-directories,
-  `dist` and `.d.ts` files, for at most 5 seconds) and opens those too. When indexing had
+  them (`fileReferences`). tsserver only knows the files of a project, so discovery also
+  asks `projectInfo` for the project's `tsconfig.json` and file list, scans the
+  `tsconfig.json`'s directory for source files the project does not list (skipping
+  `node_modules`, dot-directories, `dist` and `.d.ts` files, for at most 5 seconds) and
+  opens those whose text contains the module's name or the symbol. The text check is
+  what keeps this fast: loading a file into tsserver costs far more than reading it. An
+  `index` file can be imported without being named, so for one every file is opened.
+  `move_to_file` does not use discovery, and tsserver computes it within one project, so
+  it only updates files that `tsconfig.json` includes. When indexing had
   not finished or the scan timed out, `rename` and the file moves end their message
   with a warning.
 - After a file move, `FileMover` closes the old path, opens the new one and reloads
@@ -231,10 +236,11 @@ checkout while an agent works in a git worktree).
   any edit, unless it is the source itself, which is what a case-only rename finds on a
   case-insensitive disk. A preview of `batch_move_files` also tracks the paths its own
   files take. `FileMover` takes the import edits from `getEditsForFileRename`. In
-  the files those edits touch, `StringLiteralPathUpdater` adds edits for string
-  literals outside `import`/`export` lines that hold the old relative path (`vi.mock`,
-  `jest.mock`, `require`). `FileMover` then writes the edited files, creates the
-  destination directory and renames the file.
+  the files those edits touch, and in those that only mention the module, such as a test
+  that mocks it, `StringLiteralPathUpdater` adds edits for string literals outside
+  `import`/`export` lines that hold the old relative path (`vi.mock`, `jest.mock`,
+  `require`), except where tsserver already edits the same text. `FileMover` then writes
+  the edited files, creates the destination directory and renames the file.
 - **Composite operations.** `refactor_module` runs `move_file`, then `organize_imports`
   and `fix_all` on each file the move touched, including the moved module at its new
   location. `cleanup_codebase` runs `organize_imports` on every `.ts` and `.tsx` file
@@ -279,8 +285,8 @@ directory stops the server from starting. The published package has to include `
 A skill states how the tools behave, so it goes stale when they change.
 `src/__tests__/skills.contract.test.ts` fails when one names a tool or an operation that
 does not exist, and `rename.integration.test.ts` covers the `find_references` call that
-`refactoring-typescript` uses to load files outside `tsconfig.json`. The rest has to be
-checked by hand.
+`refactoring-typescript` uses to reach another package. The rest has to be checked by
+hand.
 
 ## Logging
 

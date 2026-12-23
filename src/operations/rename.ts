@@ -61,8 +61,10 @@ export class RenameOperation {
       const guardResult = await this.tsServerGuard.ensureReady();
       if (guardResult) return guardResult;
 
-      const projectStatus =
-        await this.fileDiscovery.discoverRelatedFiles(absoluteFilePath);
+      const projectStatus = await this.fileDiscovery.discoverRelatedFiles(
+        absoluteFilePath,
+        validated.text,
+      );
 
       const renameInfo = (await this.tsServer.sendRequest('rename', {
         file: absoluteFilePath,

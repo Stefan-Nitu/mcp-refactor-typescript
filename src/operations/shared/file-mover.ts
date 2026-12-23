@@ -12,6 +12,7 @@ import type {
 import type { TSFileEdit } from '../../language-servers/typescript/tsserver-types.js';
 import { logger } from '../../utils/logger.js';
 import { EditApplicator } from './edit-applicator.js';
+import { FileDiscovery } from './file-discovery.js';
 import { FileOperations } from './file-operations.js';
 import { StringLiteralPathUpdater } from './string-literal-path-updater.js';
 
@@ -49,6 +50,7 @@ export class FileMover {
     private fileOps: FileOperations = new FileOperations(),
     private editApplicator: EditApplicator = new EditApplicator(),
     private mockUpdater: StringLiteralPathUpdater = new StringLiteralPathUpdater(),
+    private discovery: FileDiscovery = new FileDiscovery(tsServer),
   ) {}
 
   async performMove(
@@ -60,15 +62,25 @@ export class FileMover {
       return destinationTaken(sourcePath, destinationPath);
     }
 
-    const edits = await this.tsServer.sendRequest<TSFileEdit[]>(
-      'getEditsForFileRename',
-      {
+    const edits =
+      (await this.tsServer.sendRequest<TSFileEdit[]>('getEditsForFileRename', {
         oldFilePath: sourcePath,
         newFilePath: destinationPath,
-      },
-    );
+      })) ?? [];
 
-    if (!edits || edits.length === 0) {
+    // Listed with no edits of its own, so that its mock paths are updated below
+    for (const fileName of await this.discovery.filesMentioning(sourcePath)) {
+      if (edits.some((edit) => edit.fileName === fileName)) continue;
+      const mockUpdates = this.mockUpdater.findMockPathUpdates(
+        (await this.fileOps.readLines(fileName)).join('\n'),
+        fileName,
+        sourcePath,
+        destinationPath,
+      );
+      if (mockUpdates.length > 0) edits.push({ fileName, textChanges: [] });
+    }
+
+    if (edits.length === 0) {
       if (preview) {
         return {
           success: true,

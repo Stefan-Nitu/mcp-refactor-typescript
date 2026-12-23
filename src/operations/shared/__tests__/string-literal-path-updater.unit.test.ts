@@ -185,4 +185,50 @@ vi.mock('./service.js');`;
       new: './api-service.js',
     });
   });
+
+  describe('paths written without .js', () => {
+    const find = (content: string) =>
+      updater.findMockPathUpdates(
+        content,
+        '/project/src/test.ts',
+        '/project/src/service.ts',
+        '/project/src/api-service.ts',
+      );
+
+    it.each([
+      ["vi.mock('./service');", './service', './api-service'],
+      ["jest.mock('./service.ts');", './service.ts', './api-service.ts'],
+      ["mock.module('./service', () => ({}));", './service', './api-service'],
+      [
+        "await vi.importActual<typeof import('./other')>('./service');",
+        './service',
+        './api-service',
+      ],
+    ])(
+      'should update %s and keep how it is written',
+      (content, old, updated) => {
+        expect(find(content)).toMatchObject([{ line: 1, old, new: updated }]);
+      },
+    );
+
+    it('should update a mock split over several lines', () => {
+      const content = `vi.mock(
+  './service',
+  () => ({}),
+);`;
+
+      expect(find(content)).toMatchObject([
+        { line: 2, column: 4, old: './service', new: './api-service' },
+      ]);
+    });
+
+    it.each([
+      `const page = <a href="./service">Service</a>;`,
+      `const folder = './service';`,
+      `navigate('./service');`,
+      `vi.mock('./service-worker');`,
+    ])('should leave %s alone', (content) => {
+      expect(find(content)).toEqual([]);
+    });
+  });
 });

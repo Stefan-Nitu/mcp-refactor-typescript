@@ -7,8 +7,8 @@ import {
   expect,
   it,
 } from 'bun:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { TypeScriptServer } from '../../language-servers/typescript/tsserver-client.js';
 import { RenameOperation } from '../rename.js';
 import { EditApplicator } from '../shared/edit-applicator.js';
@@ -742,28 +742,104 @@ const result = oldName();`;
     });
   });
 
-  // skills/refactoring-typescript/SKILL.md tells agents to load skipped files this way
-  it('should rename usages outside tsconfig.json after find_references on a file nothing imports', async () => {
+  it('should rename usages outside tsconfig.json when files inside it use the symbol too', async () => {
     // Arrange
-    const storePath = join(testDir, 'src', 'store.ts');
-    const mainPath = join(testDir, 'src', 'main.ts');
-    const outsidePath = join(testDir, 'test', 'store.test.ts');
+    const cartPath = join(testDir, 'src', 'cart.ts');
+    const insidePath = join(testDir, 'src', 'checkout.ts');
+    const outsidePath = join(testDir, 'test', 'cart.test.ts');
     await mkdir(join(testDir, 'test'), { recursive: true });
-    await writeFile(storePath, 'export function load() {}\n', 'utf-8');
+    await writeFile(cartPath, 'export function total() {}\n', 'utf-8');
     await writeFile(
-      mainPath,
-      "import { load } from './store.js';\nload();\nexport const main = 1;\n",
+      insidePath,
+      "import { total } from './cart.js';\ntotal();\n",
       'utf-8',
     );
     await writeFile(
       outsidePath,
-      "import { load } from '../src/store.js';\nload();\n",
+      "import { total } from '../src/cart.js';\ntotal();\n",
       'utf-8',
     );
+
+    // Act
+    const response = await operation!.execute({
+      filePath: cartPath,
+      line: 1,
+      text: 'total',
+      name: 'cartTotal',
+    });
+
+    // Assert
+    expect(response.success).toBe(true);
+    expect(await readFile(insidePath, 'utf-8')).toBe(
+      "import { cartTotal } from './cart.js';\ncartTotal();\n",
+    );
+    expect(await readFile(outsidePath, 'utf-8')).toBe(
+      "import { cartTotal } from '../src/cart.js';\ncartTotal();\n",
+    );
+  });
+
+  it('should rename usages outside tsconfig.json that import the symbol through another file', async () => {
+    // Arrange
+    const basketPath = join(testDir, 'src', 'basket.ts');
+    const outsidePath = join(testDir, 'test', 'api.test.ts');
+    await mkdir(join(testDir, 'test'), { recursive: true });
+    await writeFile(basketPath, 'export function tally() {}\n', 'utf-8');
+    await writeFile(
+      join(testDir, 'src', 'api.ts'),
+      "export { tally } from './basket.js';\n",
+      'utf-8',
+    );
+    await writeFile(
+      outsidePath,
+      "import { tally } from '../src/api.js';\ntally();\n",
+      'utf-8',
+    );
+
+    // Act
+    const response = await operation!.execute({
+      filePath: basketPath,
+      line: 1,
+      text: 'tally',
+      name: 'countItems',
+    });
+
+    // Assert
+    expect(response.success).toBe(true);
+    expect(await readFile(outsidePath, 'utf-8')).toBe(
+      "import { countItems } from '../src/api.js';\ncountItems();\n",
+    );
+  });
+
+  // skills/refactoring-typescript/SKILL.md tells agents to reach other packages this way
+  it('should rename usages in another package after find_references on their import', async () => {
+    // Arrange
+    const packages = join(testDir, 'packages');
+    const storePath = join(packages, 'core', 'src', 'store.ts');
+    const usagePaths = [
+      join(packages, 'web', 'src', 'page.ts'),
+      join(packages, 'web', 'test', 'page.test.ts'),
+    ];
+    for (const path of [storePath, ...usagePaths]) {
+      await mkdir(dirname(path), { recursive: true });
+    }
+    for (const name of ['core', 'web']) {
+      await copyFile(
+        join(testDir, 'tsconfig.json'),
+        join(packages, name, 'tsconfig.json'),
+      );
+    }
+    await writeFile(storePath, 'export function load() {}\n', 'utf-8');
+    for (const path of usagePaths) {
+      await writeFile(
+        path,
+        "import { load } from '../../core/src/store.js';\nload();\n",
+        'utf-8',
+      );
+    }
     await createFindReferencesOperation(testServer!).execute({
-      filePath: mainPath,
-      line: 3,
-      text: 'main',
+      filePath: usagePaths[0],
+      line: 1,
+      text: 'load',
     });
 
     // Act
@@ -776,8 +852,10 @@ const result = oldName();`;
 
     // Assert
     expect(response.success).toBe(true);
-    expect(await readFile(outsidePath, 'utf-8')).toBe(
-      "import { loadStore } from '../src/store.js';\nloadStore();\n",
-    );
+    for (const path of usagePaths) {
+      expect(await readFile(path, 'utf-8')).toBe(
+        "import { loadStore } from '../../core/src/store.js';\nloadStore();\n",
+      );
+    }
   });
 });

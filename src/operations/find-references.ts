@@ -57,7 +57,7 @@ export class FindReferencesOperation {
       const guardResult = await this.tsServerGuard.ensureReady();
       if (guardResult) return guardResult;
 
-      await this.fileDiscovery.discoverRelatedFiles(filePath);
+      await this.fileDiscovery.discoverRelatedFiles(filePath, validated.text);
 
       const references = await this.tsServer.sendRequest<TSReferencesResponse>(
         'references',

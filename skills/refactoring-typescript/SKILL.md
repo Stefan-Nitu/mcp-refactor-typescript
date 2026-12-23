@@ -1,11 +1,11 @@
 ---
 name: refactoring-typescript
-description: Renames, moves, extracts and deletes TypeScript and JavaScript code with this server's tools, and catches the usages those tools skip without saying so — tests and scripts outside tsconfig.json, other packages in a monorepo, mocks, docs. Use before renaming or moving a symbol, file or folder, splitting up a module, extracting a function or constant, tidying imports, or removing dead code in .ts, .tsx, .js or .jsx files — including requests like "rename getUser to fetchUser everywhere", "move this into lib", "break this file up" or "delete what we no longer use", even when the edit looks small enough to do by hand.
+description: Renames, moves, extracts and deletes TypeScript and JavaScript code with this server's tools, and catches the usages those tools skip without saying so — other packages in a monorepo, some mock paths, docs, config. Use before renaming or moving a symbol, file or folder, splitting up a module, extracting a function or constant, tidying imports, or removing dead code in .ts, .tsx, .js or .jsx files — including requests like "rename getUser to fetchUser everywhere", "move this into lib", "break this file up" or "delete what we no longer use", even when the edit looks small enough to do by hand.
 ---
 
 # Refactoring TypeScript
 
-These tools edit through TypeScript's language service, so prefer them to `mv`, `sed` and hand edits. They update only the files the server has loaded and skip the rest without a warning: `filesChanged` in the reply is the complete list of what was updated, whatever the `success` status suggests.
+These tools edit through TypeScript's language service, so prefer them to `mv`, `sed` and hand edits. They reach the source files under the folder of the nearest `tsconfig.json`, even those its `include` leaves out, and skip the rest without a warning: `filesChanged` in the reply is the complete list of what was updated, whatever the `success` status suggests.
 
 | To | Tool | Operation |
 |---|---|---|
@@ -22,10 +22,10 @@ These tools edit through TypeScript's language service, so prefer them to `mv`, 
 
 If nothing outside the file uses the code, run the operation and typecheck. Otherwise:
 
-1. **Search the repository for imports of the file.** The tools skip tests and scripts outside the `include` of `tsconfig.json`, and other packages in a monorepo.
-2. **If they would skip more than a few files, load those first.** Call `find_references` on any symbol in the package's entry point, or in another file that the project includes but nothing imports. The server then opens every source file under that `tsconfig.json`'s folder, `include` or not. One call per package is enough.
+1. **Search the repository for imports of the file.** The tools skip other packages in a monorepo. `move_to_file` also skips tests and scripts outside the `include` of `tsconfig.json`.
+2. **If another package uses the code, load that package first.** Call `find_references` on the import in one of its files. `rename`, `rename_file` and `move_file` then update that package too. One call per package is enough. It does not help `move_to_file`.
 3. **Run the operation from the declaration.** With a clean git tree, skip `preview`.
-4. **Fix the rest by hand:** files from step 1 that are not in `filesChanged`, `vi.mock()` and `jest.mock()` paths, comments, docs, `package.json` and other config. Typechecking does not catch a stale mock path.
+4. **Fix the rest by hand:** files from step 1 that are not in `filesChanged`, mock paths that go through an alias or a folder's index, the mock paths inside a file you moved to another folder, comments, docs, `package.json` and other config. Typechecking does not catch a stale mock path.
 5. **Typecheck and run the tests.** Include the files the tools skipped, which the project's own typecheck may leave out too.
 
 ## Traps

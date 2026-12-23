@@ -1,11 +1,28 @@
-import { readdir } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readdir, readFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import type { TypeScriptServer } from '../../language-servers/typescript/tsserver-client.js';
 import { logger } from '../../utils/logger.js';
 
 interface ProjectStatus {
   isFullyLoaded: boolean;
   didScanTimeout: boolean;
+}
+
+function wholeWord(text: string): RegExp {
+  const escaped = text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+  return new RegExp(
+    `(?<![\\p{ID_Continue}$])${escaped}(?![\\p{ID_Continue}$])`,
+    'u',
+  );
+}
+
+/**
+ * Matches any text that imports `file`. A folder's index can be imported
+ * without being named, so every text matches it.
+ */
+function importOf(file: string): RegExp {
+  const name = basename(file).replace(/\.(d\.)?[cm]?[jt]sx?$/, '');
+  return name === 'index' ? /^/ : wholeWord(name);
 }
 
 export class FileDiscovery {
@@ -15,6 +32,7 @@ export class FileDiscovery {
 
   async discoverRelatedFiles(
     filePath: string | string[],
+    symbol?: string,
   ): Promise<ProjectStatus> {
     const files = Array.isArray(filePath) ? filePath : [filePath];
 
@@ -23,7 +41,7 @@ export class FileDiscovery {
     }
 
     try {
-      await this.discoverAndOpenImportingFiles(files);
+      await this.discoverAndOpenImportingFiles(files, symbol);
     } catch {
       // Continue if file discovery fails - warnings will inform the user
     }
@@ -32,6 +50,34 @@ export class FileDiscovery {
       isFullyLoaded: this.tsServer.isProjectLoaded(),
       didScanTimeout: this.lastScanTimedOut,
     };
+  }
+
+  /** Finds what tsserver cannot: a file that mocks `file` without importing it */
+  async filesMentioning(file: string): Promise<string[]> {
+    const projectInfo = await this.tsServer.sendRequest<{
+      configFileName: string;
+    }>('projectInfo', { file, needFileNameList: false });
+    if (!projectInfo?.configFileName) return [];
+
+    const files = await this.scanTypeScriptFiles(
+      dirname(projectInfo.configFileName),
+    );
+    return this.matching(
+      files.filter((found) => found !== file),
+      [importOf(file)],
+    );
+  }
+
+  private async matching(
+    files: string[],
+    mentions: RegExp[],
+  ): Promise<string[]> {
+    const matches: string[] = [];
+    for (const file of files) {
+      const text = await readFile(file, 'utf8').catch(() => '');
+      if (mentions.some((mention) => mention.test(text))) matches.push(file);
+    }
+    return matches;
   }
 
   private async waitForFileIndexing(
@@ -131,8 +177,14 @@ export class FileDiscovery {
     return files;
   }
 
-  private async discoverAndOpenImportingFiles(files: string[]): Promise<void> {
+  private async discoverAndOpenImportingFiles(
+    files: string[],
+    symbol?: string,
+  ): Promise<void> {
     const importingFiles = new Set<string>();
+    const scannedProjects = new Set<string>();
+    const mentions = files.map(importOf);
+    if (symbol) mentions.push(wholeWord(symbol));
 
     for (const file of files) {
       const refs = await this.waitForFileIndexing(file);
@@ -147,29 +199,30 @@ export class FileDiscovery {
             importingFiles.add(ref.file);
           }
         });
-      } else if (!refs || refs.refs.length === 0) {
-        logger.debug(
-          { file },
-          'File not indexed or has no refs, scanning for undiscovered files',
-        );
+      }
 
-        const projectInfo = await this.tsServer.sendRequest<{
-          configFileName: string;
-          fileNames?: string[];
-        }>('projectInfo', {
-          file,
-          needFileNameList: true,
-        });
+      // tsserver only reports importers it has loaded, so the tests and scripts
+      // that tsconfig.json leaves out have to be found on disk
+      const projectInfo = await this.tsServer.sendRequest<{
+        configFileName: string;
+        fileNames?: string[];
+      }>('projectInfo', {
+        file,
+        needFileNameList: true,
+      });
 
-        if (!projectInfo?.configFileName) continue;
+      const config = projectInfo?.configFileName;
+      if (!config || scannedProjects.has(config)) continue;
+      scannedProjects.add(config);
 
-        const projectRoot = dirname(projectInfo.configFileName);
-        const knownFiles = new Set(projectInfo.fileNames || []);
-        const allFiles = await this.scanTypeScriptFiles(projectRoot);
-
-        allFiles
-          .filter((f) => !knownFiles.has(f) && !files.includes(f))
-          .forEach((f) => importingFiles.add(f));
+      const knownFiles = new Set(projectInfo.fileNames || []);
+      const unknownFiles = (
+        await this.scanTypeScriptFiles(dirname(config))
+      ).filter((found) => !knownFiles.has(found) && !files.includes(found));
+      // Loading a file into tsserver costs far more than reading it: opening
+      // all 2,000 tests of a large project made a rename take 18 seconds
+      for (const found of await this.matching(unknownFiles, mentions)) {
+        importingFiles.add(found);
       }
     }
 

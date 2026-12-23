@@ -175,8 +175,8 @@ The server ships an [Agent Skill](https://agentskills.io), `refactoring-typescri
 serves it through MCP's [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview).
 A client that supports the extension offers the skill once the server is connected;
 there is nothing else to install. The skill covers what the tools do not report: how to
-reach usages in tests, scripts and other packages that TypeScript has not loaded, stale
-mock paths, and what to check before deleting dead code.
+reach usages in other packages of a monorepo, which mock paths go stale, and what to
+check before deleting dead code.
 
 Claude Code 2.1.331 or later loads it when a task calls for it. To run it yourself, type
 `/mcp-refactor-typescript:refactoring-typescript`, starting with the name you gave the
@@ -464,17 +464,21 @@ again.
 
 1. A rename's message ends with a warning when indexing had not finished or file
    discovery timed out. Run the operation again.
-2. tsserver only sees files that belong to a project: make sure the files are covered
-   by a `tsconfig.json`.
+2. The server looks in the folder of the nearest `tsconfig.json`, including files its
+   `include` leaves out. It reaches another package of a monorepo only after
+   `find_references` was called on the import in one of that package's files.
 3. Call `restart_tsserver` after changing `tsconfig.json`.
 
 ### Imports are not updated after a move
 
-1. tsserver updates `import` and `export` statements in the files it knows about (see
-   above). It cannot follow a computed specifier such as ``import(`./${name}.js`)``.
-2. Other string literals that hold the path, such as `vi.mock('./service.js')`,
-   `jest.mock(...)` or `require(...)`, are matched as text, and only when written as a
-   path relative to the file that ends in `.js`.
+1. The files are the same as above, except that `move_to_file` only updates files that
+   `tsconfig.json` includes. A computed specifier such as ``import(`./${name}.js`)``
+   cannot be followed.
+2. Other string literals that hold the path, such as `vi.mock('./service.js')`, are
+   matched as text, and only when written relative to the file. Without the `.js` they
+   count only in a call that takes a module, such as `vi.mock()`, `jest.mock()`,
+   `mock.module()` or `require()`. A path through an alias or a folder's index is not
+   updated, and neither are the mock paths inside a file moved to another folder.
 
 ## Contributing
 
