@@ -25,9 +25,9 @@ to change. Measured in a small shop app:
 <!-- evals:start, written by `bun run evals` -->
 | Request | With the server | Without it |
 |---|---|---|
-| Rename src/mailer.ts to src/email-client.ts. | 4 steps, 16 s, $0.08 | 20 steps, 49 s, $0.15 |
-| Rename getUser to fetchUser everywhere. | 7 steps, 35 s, $0.12 | 29 steps, 60 s, $0.18 |
-| Move parseConfig out of src/utils.ts into src/config.ts. | 8 steps, 31 s, $0.12 | 16 steps, 55 s, $0.16 |
+| Rename src/mailer.ts to src/email-client.ts. | 5 steps, 21 s, $0.09 | 18 steps, 47 s, $0.16 |
+| Rename getUser to fetchUser everywhere. | 8 steps, 36 s, $0.13 | 20 steps, 55 s, $0.18 |
+| Move parseConfig out of src/utils.ts into src/config.ts. | 9 steps, 34 s, $0.13 | 17 steps, 45 s, $0.15 |
 
 Averages of 3 runs with `claude-sonnet-5-6` on 2026-12-23. Of the runs for all 12 requests, 36 of 36 passed with the server and 36 of 36 without it.
 <!-- evals:end -->

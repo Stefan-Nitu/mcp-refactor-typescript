@@ -12,18 +12,18 @@ not, because the runner uses `claude -p`, which does not load skills from MCP se
 <!-- evals:start, written by `bun run evals` -->
 | Request | With the server | Without it |
 |---|---|---|
-| Give toCents in src/money.ts an explicit return type. | 4 steps, 10 s, $0.06 | 3 steps, 6 s, $0.08 |
-| Fix the spelling of "recieve" in the comments in src/inbox.ts. | 3 steps, 8 s, $0.06 | 4 steps, 7 s, $0.06 |
-| Remove the dead code from this project. | 21 steps, 83 s, $0.25 | 26 steps, 92 s, $0.26 |
-| src/legacy.ts isn't used any more, delete it. | 6 steps, 21 s, $0.08 | 5 steps, 22 s, $0.08 |
-| Pull the discount calculation in checkout() in src/checkout.ts into its own function. | 5 steps, 20 s, $0.08 | 6 steps, 23 s, $0.09 |
-| I want to change formatPrice's signature. What uses it? | 5 steps, 26 s, $0.10 | 7 steps, 25 s, $0.10 |
-| Fix the type errors in src/report.ts. | 10 steps, 45 s, $0.13 | 11 steps, 40 s, $0.12 |
-| Move parseConfig out of src/utils.ts into src/config.ts. | 8 steps, 31 s, $0.12 | 16 steps, 55 s, $0.16 |
-| Rename load_user to fetch_user in app.py. | 4 steps, 7 s, $0.06 | 5 steps, 7 s, $0.06 |
-| Rename src/mailer.ts to src/email-client.ts. | 4 steps, 16 s, $0.08 | 20 steps, 49 s, $0.15 |
-| Rename getUser to fetchUser everywhere. | 7 steps, 35 s, $0.12 | 29 steps, 60 s, $0.18 |
-| Add explicit return types to the functions in src/pricing.ts. | 8 steps, 22 s, $0.09 | 9 steps, 26 s, $0.09 |
+| Give toCents in src/money.ts an explicit return type. | 4 steps, 11 s, $0.07 | 3 steps, 6 s, $0.05 |
+| Fix the spelling of "recieve" in the comments in src/inbox.ts. | 3 steps, 6 s, $0.06 | 4 steps, 7 s, $0.06 |
+| Remove the dead code from this project. | 15 steps, 83 s, $0.24 | 21 steps, 82 s, $0.24 |
+| src/legacy.ts isn't used any more, delete it. | 5 steps, 16 s, $0.08 | 5 steps, 17 s, $0.07 |
+| Pull the discount calculation in checkout() in src/checkout.ts into its own function. | 5 steps, 19 s, $0.08 | 6 steps, 23 s, $0.09 |
+| I want to change formatPrice's signature. What uses it? | 4 steps, 21 s, $0.09 | 7 steps, 23 s, $0.10 |
+| Fix the type errors in src/report.ts. | 13 steps, 38 s, $0.14 | 12 steps, 39 s, $0.13 |
+| Move parseConfig out of src/utils.ts into src/config.ts. | 9 steps, 34 s, $0.13 | 17 steps, 45 s, $0.15 |
+| Rename load_user to fetch_user in app.py. | 5 steps, 8 s, $0.06 | 5 steps, 7 s, $0.06 |
+| Rename src/mailer.ts to src/email-client.ts. | 5 steps, 21 s, $0.09 | 18 steps, 47 s, $0.16 |
+| Rename getUser to fetchUser everywhere. | 8 steps, 36 s, $0.13 | 20 steps, 55 s, $0.18 |
+| Add explicit return types to the functions in src/pricing.ts. | 4 steps, 17 s, $0.08 | 8 steps, 22 s, $0.09 |
 
 Averages of 3 runs with `claude-sonnet-5-6` on 2026-12-23. Of the runs for all 12 requests, 36 of 36 passed with the server and 36 of 36 without it.
 <!-- evals:end -->
