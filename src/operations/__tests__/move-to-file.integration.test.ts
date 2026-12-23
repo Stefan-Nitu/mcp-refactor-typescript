@@ -7,17 +7,21 @@ import {
   expect,
   it,
 } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { TypeScriptServer } from '../../language-servers/typescript/tsserver-client.js';
 import type { TSTextChange } from '../../language-servers/typescript/tsserver-types.js';
 import { MoveToFileOperation } from '../move-to-file.js';
 import { EditApplicator } from '../shared/edit-applicator.js';
+import { FileDiscovery } from '../shared/file-discovery.js';
 import { FileOperations } from '../shared/file-operations.js';
 import { FormatConfigurator } from '../shared/format-configurator.js';
 import { IndentationDetector } from '../shared/indentation-detector.js';
 import { ModuleSpecifierPreference } from '../shared/module-specifier-preference.js';
-import { createMoveToFileOperation } from '../shared/operation-factory.js';
+import {
+  createFindReferencesOperation,
+  createMoveToFileOperation,
+} from '../shared/operation-factory.js';
 import { TextPositionConverter } from '../shared/text-position-converter.js';
 import { TSServerGuard } from '../shared/tsserver-guard.js';
 import {
@@ -484,6 +488,54 @@ export const third = 3;
 `);
   });
 
+  it('should update an importer by what the move before it wrote there', async () => {
+    // Arrange - late to hear of a write, as in the test above
+    await testServer!.sendRequest('configure', {
+      watchOptions: { watchFile: 'FixedPollingInterval' },
+    });
+    const sourcePath = join(testDir, 'src', 'units.ts');
+    const importerPath = join(testDir, 'src', 'report.ts');
+    await writeFile(
+      sourcePath,
+      `export const meter = 1;
+export const mile = 1609;
+export const yard = 0.9;
+`,
+      'utf-8',
+    );
+    await writeFile(
+      importerPath,
+      `import { meter, mile, yard } from './units.js';
+
+console.log(meter, mile, yard);
+`,
+      'utf-8',
+    );
+
+    // Act
+    for (const text of ['meter', 'mile']) {
+      const response = await operation!.execute({
+        filePath: sourcePath,
+        line: 1,
+        text,
+        destinationPath: join(testDir, 'src', `${text}.ts`),
+      });
+      expect(response.success).toBe(true);
+    }
+
+    // Assert
+    const imports = (await readFile(importerPath, 'utf-8')).replaceAll(
+      '"',
+      "'",
+    );
+    expect(imports).toBe(`import { yard } from './units.js';
+import { mile } from './mile.js';
+import { meter } from './meter.js';
+
+console.log(meter, mile, yard);
+`);
+  });
+
   it('should write the moved declaration with the source indentation', async () => {
     // Arrange - two-space body, declaration flush against the left margin
     const sourcePath = join(testDir, 'src', 'indent-source.ts');
@@ -546,6 +598,188 @@ export function gamma() { return 'c'; }`;
 
     const targetContent = await readFile(destPath, 'utf-8');
     expect(targetContent).toContain('function beta');
+  });
+
+  describe('files in another project', () => {
+    /** Writes files given by their path in the workspace, removed after the test */
+    async function writeFiles(files: Record<string, string>): Promise<void> {
+      for (const [path, content] of Object.entries(files)) {
+        await mkdir(dirname(join(testDir, path)), { recursive: true });
+        await writeFile(join(testDir, path), content, 'utf-8');
+      }
+    }
+
+    const read = (path: string) => readFile(join(testDir, path), 'utf-8');
+
+    const move = (text: string, destination: string) =>
+      operation!.execute({
+        filePath: join(testDir, 'src', 'utils.ts'),
+        line: 3,
+        text,
+        destinationPath: join(testDir, destination),
+      });
+
+    const utils = `import { port } from './port.js';
+
+export function parseConfig() {
+  return port;
+}
+`;
+
+    beforeEach(() => writeFiles({ 'src/port.ts': 'export const port = 1;\n' }));
+
+    afterEach(async () => {
+      for (const folder of ['tests', 'scripts', 'packages']) {
+        await rm(join(testDir, folder), { recursive: true, force: true });
+      }
+    });
+
+    it('should update the tests and scripts that tsconfig.json leaves out', async () => {
+      // Arrange
+      await writeFiles({
+        'src/utils.ts': utils,
+        'src/index.ts':
+          "import { parseConfig } from './utils.js';\nparseConfig();\n",
+        'tests/startup.test.ts':
+          "import { parseConfig } from '../src/utils.js';\nparseConfig();\n",
+        'scripts/backfill.ts':
+          "import { parseConfig } from '../src/utils.js';\nparseConfig();\n",
+      });
+
+      // Act
+      const response = await move('parseConfig', 'src/config.ts');
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await read('src/index.ts')).toBe(
+        "import { parseConfig } from './config.js';\nparseConfig();\n",
+      );
+      for (const path of ['tests/startup.test.ts', 'scripts/backfill.ts']) {
+        expect(await read(path)).toBe(
+          "import { parseConfig } from '../src/config.js';\nparseConfig();\n",
+        );
+        expect(response.filesChanged.map((change) => change.path)).toContain(
+          join(testDir, path),
+        );
+      }
+    });
+
+    it('should update them when the destination already exists', async () => {
+      // Arrange - the test's own project does not hold the destination
+      await writeFiles({
+        'src/utils.ts': utils,
+        'src/config.ts': 'export const host = 1;\n',
+        'tests/startup.test.ts':
+          "import { parseConfig } from '../src/utils.js';\nparseConfig();\n",
+      });
+
+      // Act
+      const response = await move('parseConfig', 'src/config.ts');
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await read('tests/startup.test.ts')).toBe(
+        "import { parseConfig } from '../src/config.js';\nparseConfig();\n",
+      );
+      expect(
+        await read('src/config.ts'),
+      ).toBe(`import { port } from './port.js';
+
+export const host = 1;
+export function parseConfig() {
+  return port;
+}
+`);
+    });
+
+    it('should move the symbol when a test imports it by a path tsserver cannot resolve', async () => {
+      // Arrange
+      const test = "import { parseConfig } from '@/utils';\nparseConfig();\n";
+      await writeFiles({
+        'src/utils.ts': utils,
+        'tests/startup.test.ts': test,
+      });
+
+      // Act
+      const response = await move('parseConfig', 'src/config.ts');
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await read('src/config.ts')).toContain('function parseConfig');
+      expect(await read('tests/startup.test.ts')).toBe(test);
+    });
+
+    it('should warn that files may be missing when the search for them timed out', async () => {
+      // Arrange
+      class SlowDiscovery extends FileDiscovery {
+        async discoverRelatedFiles(filePath: string | string[]) {
+          const status = await super.discoverRelatedFiles(filePath);
+          return { ...status, didScanTimeout: true };
+        }
+      }
+      await writeFiles({ 'src/utils.ts': utils });
+      operation = new MoveToFileOperation(
+        testServer!,
+        new FileOperations(),
+        new TextPositionConverter(),
+        new EditApplicator(),
+        new FormatConfigurator(testServer!, new IndentationDetector()),
+        new TSServerGuard(testServer!),
+        new ModuleSpecifierPreference(testServer!),
+        new SlowDiscovery(testServer!),
+      );
+
+      // Act
+      const response = await move('parseConfig', 'src/config.ts');
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(response.message).toContain('Imports might be incomplete');
+    });
+
+    // skills/refactoring-typescript/SKILL.md tells agents to reach other packages this way
+    it('should update another package after find_references on its import', async () => {
+      // Arrange
+      const usages = ['page.ts', '../test/page.test.ts'].map((name) =>
+        join('packages/web/src', name),
+      );
+      await writeFiles({
+        'packages/core/src/store.ts': 'export function load() {}\n',
+        ...Object.fromEntries(
+          usages.map((path) => [
+            path,
+            "import { load } from '../../core/src/store.js';\nload();\n",
+          ]),
+        ),
+      });
+      for (const name of ['core', 'web']) {
+        await copyFile(
+          join(testDir, 'tsconfig.json'),
+          join(testDir, 'packages', name, 'tsconfig.json'),
+        );
+      }
+      await createFindReferencesOperation(testServer!).execute({
+        filePath: join(testDir, usages[0]),
+        line: 1,
+        text: 'load',
+      });
+
+      // Act
+      const response = await operation!.execute({
+        filePath: join(testDir, 'packages/core/src/store.ts'),
+        line: 1,
+        text: 'load',
+        destinationPath: join(testDir, 'packages/core/src/loader.ts'),
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      for (const path of usages) {
+        expect(await read(path)).toMatch(
+          /^import \{ load \} from ['"]\.\.\/\.\.\/core\/src\/loader\.js['"];\nload\(\);\n$/,
+        );
+      }
+    });
   });
 
   describe('partial application', () => {
@@ -623,6 +857,7 @@ export function gamma() { return 'c'; }`;
         new FormatConfigurator(testServer!, new IndentationDetector()),
         new TSServerGuard(testServer!),
         new ModuleSpecifierPreference(testServer!),
+        new FileDiscovery(testServer!),
       );
 
       // Act

@@ -225,9 +225,9 @@ export const refactoringTool: GroupedTool = {
   title: 'Refactoring',
   description: `Rename symbols, extract functions, constants or variables, move symbols to files (auto-updates imports), or write out inferred return types.
 
-vs Edit: rename updates every reference under the folder of tsconfig.json (imports, JSDoc, dynamic imports), also in tests and scripts that tsconfig.json leaves out.
+vs Edit: under the folder of tsconfig.json, rename updates every reference (imports, JSDoc, dynamic imports) and move_to_file every import, also in tests and scripts that tsconfig.json leaves out.
 
-Not updated: other packages in a monorepo and, by move_to_file, the tests and scripts that tsconfig.json leaves out. Search for those afterwards.
+Not updated: other packages in a monorepo and, by move_to_file, re-exports (export … from) and dynamic imports of the symbol. Search for those afterwards.
 
 Use when: Renaming, extracting, or moving symbols between files, or adding return types. Always use this.`,
   annotations: {

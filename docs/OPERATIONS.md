@@ -219,7 +219,7 @@ export function measure(radius: number) {
 
 ### move_to_file
 **What**: Move a top-level symbol to another file with automatic import updates
-**vs Edit**: Updates the imports in every file that `tsconfig.json` includes. Tests and scripts it leaves out, and other packages of a monorepo, keep the old path
+**Reach**: Imports in files under the folder of the nearest `tsconfig.json`, including tests and scripts its `include` leaves out. Not other packages of a monorepo, nor re-exports (`export … from`) and dynamic imports of the symbol
 
 **Example**: Move `parseConfig` to a dedicated file
 ```typescript
@@ -234,7 +234,7 @@ Input: {
 Result: Moves parseConfig to new file + updates all imports:
   ✓ Moves the full declaration
   ✓ Creates destination file (with directory) if needed
-  ✓ Updates all import paths across the codebase
+  ✓ Updates the imports of parseConfig, also in tests and scripts
   ✓ Carries over the imports the declaration needs
 ```
 

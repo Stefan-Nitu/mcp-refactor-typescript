@@ -11,12 +11,14 @@ import type {
   TypeScriptServer,
 } from '../language-servers/typescript/tsserver-client.js';
 import type {
+  TSFileEdit,
   TSRefactorEditInfo,
   TSRefactorInfo,
 } from '../language-servers/typescript/tsserver-types.js';
 import { logger } from '../utils/logger.js';
 import { formatValidationError } from '../utils/validation-error.js';
 import type { EditApplicator } from './shared/edit-applicator.js';
+import type { FileDiscovery } from './shared/file-discovery.js';
 import type { FileOperations } from './shared/file-operations.js';
 import type { FormatConfigurator } from './shared/format-configurator.js';
 import type { ModuleSpecifierPreference } from './shared/module-specifier-preference.js';
@@ -41,6 +43,7 @@ export class MoveToFileOperation {
     private formatConfigurator: FormatConfigurator,
     private tsServerGuard: TSServerGuard,
     private specifierPreference: ModuleSpecifierPreference,
+    private fileDiscovery: FileDiscovery,
   ) {}
 
   async execute(input: Record<string, unknown>): Promise<RefactorResult> {
@@ -69,26 +72,37 @@ export class MoveToFileOperation {
       const guardResult = await this.tsServerGuard.ensureReady();
       if (guardResult) return guardResult;
 
+      // Every file the move may edit is opened first. tsserver hears late of a
+      // change to one it does not have open, and would compute edits for the
+      // text from before the previous move
+      const discovery = await this.fileDiscovery.discoverRelatedFiles(
+        filePath,
+        text,
+      );
+
+      const selection = {
+        file: filePath,
+        startLine,
+        startOffset: startColumn,
+        endLine,
+        endOffset: endColumn,
+      };
       const resolvedDestination = destinationPath
         ? this.fileOps.resolvePath(destinationPath)
         : undefined;
-
-      await this.tsServer.openFile(filePath);
-      // tsserver hears late of a change to a file it does not have open, and
-      // would place the symbol by the text from before the previous move
-      if (resolvedDestination && existsSync(resolvedDestination)) {
-        await this.tsServer.openFile(resolvedDestination);
+      const existingDestination =
+        resolvedDestination && existsSync(resolvedDestination)
+          ? resolvedDestination
+          : undefined;
+      if (existingDestination) {
+        await this.tsServer.openFile(existingDestination);
       }
 
       const refactors = (await this.tsServer.sendRequest(
         'getApplicableRefactors',
         {
-          file: filePath,
-          startLine,
-          startOffset: startColumn,
-          endLine,
-          endOffset: endColumn,
-          ...(destinationPath ? { includeInteractiveActions: true } : {}),
+          ...selection,
+          ...(resolvedDestination ? { includeInteractiveActions: true } : {}),
         },
       )) as TSRefactorInfo[] | null;
 
@@ -107,7 +121,7 @@ Try:
         };
       }
 
-      const refactorName = destinationPath
+      const refactorName = resolvedDestination
         ? 'Move to file'
         : 'Move to a new file';
       const moveRefactor = refactors.find((r) => r.name === refactorName);
@@ -143,24 +157,21 @@ Tips:
 
       await this.specifierPreference.configureForFile(filePath);
 
+      const request = {
+        ...selection,
+        refactor: moveRefactor.name,
+        action: moveAction.name,
+        ...(resolvedDestination
+          ? {
+              interactiveRefactorArguments: {
+                targetFile: resolvedDestination,
+              },
+            }
+          : {}),
+      };
       const edits = await this.tsServer.sendRequest<TSRefactorEditInfo>(
         'getEditsForRefactor',
-        {
-          file: filePath,
-          startLine,
-          startOffset: startColumn,
-          endLine,
-          endOffset: endColumn,
-          refactor: moveRefactor.name,
-          action: moveAction.name,
-          ...(resolvedDestination
-            ? {
-                interactiveRefactorArguments: {
-                  targetFile: resolvedDestination,
-                },
-              }
-            : {}),
-        },
+        request,
       );
 
       if (!edits || !edits.edits || edits.edits.length === 0) {
@@ -176,6 +187,16 @@ This might indicate:
         };
       }
 
+      const fileEdits = await this.addOtherProjects(
+        edits.edits,
+        request,
+        await this.fileDiscovery.otherProjectsHolding(
+          filePath,
+          discovery.relatedFiles,
+        ),
+        lines.join('\n'),
+        existingDestination,
+      );
       const compilerOptions =
         await this.specifierPreference.compilerOptions(filePath);
       const filesChanged: RefactorResult['filesChanged'] = [];
@@ -188,7 +209,7 @@ This might indicate:
         isNewFile: boolean;
       }> = [];
 
-      for (const fileEdit of edits.edits) {
+      for (const fileEdit of fileEdits) {
         if (fileEdit.textChanges.length === 0) continue;
 
         let isNewFile = false;
@@ -247,10 +268,15 @@ This might indicate:
         }
       }
 
+      const warningMessage = this.fileDiscovery.buildWarningMessage(
+        discovery,
+        'imports',
+      );
+
       if (validated.preview) {
         return {
           success: true,
-          message: `Preview: Would move symbol to ${destinationPath || 'a new file'}`,
+          message: `Preview: Would move symbol to ${destinationPath || 'a new file'}${warningMessage}`,
           filesChanged,
           preview: {
             filesAffected: filesChanged.length,
@@ -262,7 +288,7 @@ This might indicate:
 
       return {
         success: true,
-        message: `Moved symbol to ${destinationPath || 'new file'}`,
+        message: `Moved symbol to ${destinationPath || 'new file'}${warningMessage}`,
         filesChanged,
         nextActions: ['organize_imports - Clean up imports in affected files'],
       };
@@ -282,5 +308,40 @@ Try:
         filesChanged: [],
       };
     }
+  }
+
+  /**
+   * A test or script that tsconfig.json leaves out is in a project of its own,
+   * and tsserver computes a move within one project. This asks the others for
+   * the same move, and adds the files that `edits` does not have yet.
+   */
+  private async addOtherProjects(
+    edits: TSFileEdit[],
+    request: { file: string },
+    projects: string[],
+    sourceText: string,
+    existingDestination?: string,
+  ): Promise<TSFileEdit[]> {
+    if (projects.length > 0 && existingDestination) {
+      // A project refuses to move code into a file it does not hold. An import
+      // in the source, which they all hold, brings it in; the next sync sends
+      // tsserver the source from disk again
+      await this.tsServer.openFileWithContent(
+        request.file,
+        `${sourceText}\nimport ${JSON.stringify(existingDestination)};`,
+      );
+    }
+
+    const byFile = new Map(edits.map((edit) => [edit.fileName, edit]));
+    for (const projectFileName of projects) {
+      const result = await this.tsServer.sendRequest<TSRefactorEditInfo>(
+        'getEditsForRefactor',
+        { ...request, projectFileName },
+      );
+      for (const edit of result?.edits ?? []) {
+        if (!byFile.has(edit.fileName)) byFile.set(edit.fileName, edit);
+      }
+    }
+    return [...byFile.values()];
   }
 }

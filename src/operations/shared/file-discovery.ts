@@ -8,6 +8,11 @@ interface ProjectStatus {
   didScanTimeout: boolean;
 }
 
+interface Discovery extends ProjectStatus {
+  /** The files opened because they import the given ones, or may */
+  relatedFiles: string[];
+}
+
 function wholeWord(text: string): RegExp {
   const escaped = text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
   return new RegExp(
@@ -33,15 +38,16 @@ export class FileDiscovery {
   async discoverRelatedFiles(
     filePath: string | string[],
     symbol?: string,
-  ): Promise<ProjectStatus> {
+  ): Promise<Discovery> {
     const files = Array.isArray(filePath) ? filePath : [filePath];
 
     for (const file of files) {
       await this.tsServer.openFile(file);
     }
 
+    let relatedFiles: string[] = [];
     try {
-      await this.discoverAndOpenImportingFiles(files, symbol);
+      relatedFiles = await this.discoverAndOpenImportingFiles(files, symbol);
     } catch {
       // Continue if file discovery fails - warnings will inform the user
     }
@@ -49,6 +55,7 @@ export class FileDiscovery {
     return {
       isFullyLoaded: this.tsServer.isProjectLoaded(),
       didScanTimeout: this.lastScanTimedOut,
+      relatedFiles,
     };
   }
 
@@ -66,6 +73,36 @@ export class FileDiscovery {
       files.filter((found) => found !== file),
       [importOf(file)],
     );
+  }
+
+  /**
+   * The projects of `files` that hold `target`, besides its own. tsserver
+   * computes a move within one project, so each has to be asked for its files.
+   */
+  async otherProjectsHolding(
+    target: string,
+    files: string[],
+  ): Promise<string[]> {
+    const projectOf = (file: string, needFileNameList: boolean) =>
+      this.tsServer.sendRequest<{
+        configFileName: string;
+        fileNames?: string[];
+      }>('projectInfo', { file, needFileNameList });
+
+    const ownFiles = new Set((await projectOf(target, true))?.fileNames);
+    const seen = new Set<string>();
+    const holding: string[] = [];
+    for (const file of files) {
+      if (ownFiles.has(file)) continue;
+      const name = (await projectOf(file, false))?.configFileName;
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+
+      // Asked only once per project: the list can hold thousands of names
+      const held = (await projectOf(file, true))?.fileNames;
+      if (held?.includes(target)) holding.push(name);
+    }
+    return holding;
   }
 
   private async matching(
@@ -180,7 +217,7 @@ export class FileDiscovery {
   private async discoverAndOpenImportingFiles(
     files: string[],
     symbol?: string,
-  ): Promise<void> {
+  ): Promise<string[]> {
     const importingFiles = new Set<string>();
     const scannedProjects = new Set<string>();
     const mentions = files.map(importOf);
@@ -240,6 +277,8 @@ export class FileDiscovery {
         ),
       );
     }
+
+    return [...importingFiles];
   }
 
   buildWarningMessage(status: ProjectStatus, context: string): string {

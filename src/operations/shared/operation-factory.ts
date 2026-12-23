@@ -144,6 +144,7 @@ export function createMoveToFileOperation(tsServer: TypeScriptServer) {
     new FormatConfigurator(tsServer, new IndentationDetector()),
     new TSServerGuard(tsServer),
     new ModuleSpecifierPreference(tsServer),
+    new FileDiscovery(tsServer),
   );
 }
 

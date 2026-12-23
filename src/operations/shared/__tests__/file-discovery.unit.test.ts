@@ -46,6 +46,7 @@ describe('FileDiscovery', () => {
       expect(status).toEqual({
         isFullyLoaded: true,
         didScanTimeout: false,
+        relatedFiles: ['/test/importer1.ts', '/test/importer2.ts'],
       });
     });
 
@@ -63,6 +64,7 @@ describe('FileDiscovery', () => {
       expect(status).toEqual({
         isFullyLoaded: false,
         didScanTimeout: false,
+        relatedFiles: [],
       });
     });
 
@@ -83,6 +85,7 @@ describe('FileDiscovery', () => {
       expect(status).toEqual({
         isFullyLoaded: true,
         didScanTimeout: false,
+        relatedFiles: [],
       });
     });
 
@@ -100,6 +103,7 @@ describe('FileDiscovery', () => {
       expect(status).toEqual({
         isFullyLoaded: false,
         didScanTimeout: false,
+        relatedFiles: [],
       });
     });
 
@@ -119,6 +123,66 @@ describe('FileDiscovery', () => {
       expect(mockTsServer.openFile).toHaveBeenCalledWith(filePath);
       expect(mockTsServer.openFile).toHaveBeenCalledWith('/test/importer.ts');
       expect(mockTsServer.openFile).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('otherProjectsHolding', () => {
+    const file = '/app/src/utils.ts';
+
+    /** Each project's files; a file belongs to the first that lists it */
+    function serverKnows(projects: Record<string, string[]>) {
+      sendRequestMock.mockImplementation(
+        async (_command: string, args: { file: string }) => {
+          const [configFileName, fileNames] = Object.entries(projects).find(
+            ([, files]) => files.includes(args.file),
+          )!;
+          return { configFileName, fileNames };
+        },
+      );
+    }
+
+    it('should name the project of each file once, without its own', async () => {
+      // Arrange
+      serverKnows({
+        '/app/tsconfig.json': [file, '/app/src/index.ts'],
+        '/app/tests/tsconfig.json': [
+          '/app/tests/a.test.ts',
+          '/app/tests/b.test.ts',
+          file,
+        ],
+        inferredProject1: ['/app/scripts/backfill.ts', file],
+      });
+
+      // Act
+      const projects = await fileDiscovery.otherProjectsHolding(file, [
+        '/app/src/index.ts',
+        '/app/tests/a.test.ts',
+        '/app/tests/b.test.ts',
+        '/app/scripts/backfill.ts',
+      ]);
+
+      // Assert
+      expect(projects).toEqual([
+        '/app/tests/tsconfig.json',
+        'inferredProject1',
+      ]);
+    });
+
+    it('should leave out a project that does not hold the file', async () => {
+      // Arrange - a file can mention the module without importing it, and
+      // tsserver fails a request about a file that the project does not hold
+      serverKnows({
+        '/app/tsconfig.json': [file],
+        inferredProject1: ['/app/scripts/notes.ts'],
+      });
+
+      // Act
+      const projects = await fileDiscovery.otherProjectsHolding(file, [
+        '/app/scripts/notes.ts',
+      ]);
+
+      // Assert
+      expect(projects).toEqual([]);
     });
   });
 

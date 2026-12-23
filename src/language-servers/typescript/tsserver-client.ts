@@ -170,6 +170,17 @@ export class TypeScriptServer {
       },
     });
 
+    // For the files that tsconfig.json leaves out, which tsserver would
+    // otherwise give imports ending in .js where theirs end in .ts. The other
+    // two are its own defaults, which any options sent here replace
+    this.send('compilerOptionsForInferredProjects', {
+      options: {
+        allowImportingTsExtensions: true,
+        allowJs: true,
+        jsx: 'preserve',
+      },
+    });
+
     this.running = true;
 
     // For small/empty projects, projectLoadingStart might not fire

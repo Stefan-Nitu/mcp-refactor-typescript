@@ -471,9 +471,9 @@ again.
 
 ### Imports are not updated after a move
 
-1. The files are the same as above, except that `move_to_file` only updates files that
-   `tsconfig.json` includes. A computed specifier such as ``import(`./${name}.js`)``
-   cannot be followed.
+1. The files are the same as above. In them, `move_to_file` does not update re-exports
+   (`export { x } from './file.js'`) or dynamic imports of the symbol it moves. A computed
+   specifier such as ``import(`./${name}.js`)`` cannot be followed.
 2. Other string literals that hold the path, such as `vi.mock('./service.js')`, are
    matched as text, and only when written relative to the file. Without the `.js` they
    count only in a call that takes a module, such as `vi.mock()`, `jest.mock()`,

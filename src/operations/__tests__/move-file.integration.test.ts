@@ -365,6 +365,31 @@ export const rule = (): Result => ({ ok: true });`,
     });
   }
 
+  it('should keep the .ts extension in a test that tsconfig.json leaves out', async () => {
+    // Arrange
+    const sourcePath = join(testDir, 'src', 'plan.ts');
+    const testPath = join(testDir, 'tests', 'plan.test.ts');
+    await mkdir(join(testDir, 'tests'), { recursive: true });
+    await writeFile(sourcePath, 'export function plan() {}\n', 'utf-8');
+    await writeFile(
+      testPath,
+      "import { plan } from '../src/plan.ts';\nplan();\n",
+      'utf-8',
+    );
+
+    // Act
+    const response = await operation!.execute({
+      sourcePath,
+      destinationPath: join(testDir, 'src', 'lib', 'plan.ts'),
+    });
+
+    // Assert
+    expect(response.success).toBe(true);
+    expect(await readFile(testPath, 'utf-8')).toBe(
+      "import { plan } from '../src/lib/plan.ts';\nplan();\n",
+    );
+  });
+
   it('should explain the missing parameter instead of dumping raw Zod output', async () => {
     // Act
     const response = await operation!.execute({ sourcePath: '/tmp/a.ts' });

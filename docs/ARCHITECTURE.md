@@ -143,26 +143,25 @@ and complete:
   from disk. Changes made outside the server, by an editor or by git, and the previous
   operation's own writes are seen. An unchanged file costs one `stat`.
 - `openFileWithContent()` sends tsserver text that is not on disk. `fix_all` uses it
-  for the text each round of fixes leaves. Such a file is recorded as matching nothing
-  on disk, so the next sync sends the disk contents back; `fix_all` also syncs when it
+  for the text each round of fixes leaves, and `move_to_file` to give other projects its
+  destination (see "Moves across projects" below). Such a file is recorded as matching
+  nothing on disk, so the next sync sends the disk contents back; `fix_all` also syncs when it
   finishes, so after a preview or a failure tsserver again holds what is on disk.
 - `cleanup_codebase` closes each file after organizing it, so a sweep does not leave
   every file open for later syncs to `stat`.
 - Starting tsserver, including a restart, forgets every open file: the new process has
   none.
-- `FileDiscovery.discoverRelatedFiles()` runs before `rename`, `find_references` and the
-  file moves. It opens the target files and every file tsserver reports as importing
-  them (`fileReferences`). tsserver only knows the files of a project, so discovery also
-  asks `projectInfo` for the project's `tsconfig.json` and file list, scans the
-  `tsconfig.json`'s directory for source files the project does not list (skipping
-  `node_modules`, dot-directories, `dist` and `.d.ts` files, for at most 5 seconds) and
-  opens those whose text contains the module's name or the symbol. The text check is
-  what keeps this fast: loading a file into tsserver costs far more than reading it. An
-  `index` file can be imported without being named, so for one every file is opened.
-  `move_to_file` does not use discovery, and tsserver computes it within one project, so
-  it only updates files that `tsconfig.json` includes. When indexing had
-  not finished or the scan timed out, `rename` and the file moves end their message
-  with a warning.
+- `FileDiscovery.discoverRelatedFiles()` runs before `rename`, `find_references`,
+  `move_to_file` and the file moves. It opens the target files and every file tsserver
+  reports as importing them (`fileReferences`). tsserver only knows the files of a
+  project, so discovery also asks `projectInfo` for the project's `tsconfig.json` and
+  file list, scans the `tsconfig.json`'s directory for source files the project does not
+  list (skipping `node_modules`, dot-directories, `dist` and `.d.ts` files, for at most
+  5 seconds) and opens those whose text contains the module's name or the symbol. The
+  text check is what keeps this fast: loading a file into tsserver costs far more than
+  reading it. An `index` file can be imported without being named, so for one every file
+  is opened. When indexing had not finished or the scan timed out, `rename`,
+  `move_to_file` and the file moves end their message with a warning.
 - `move_to_file` opens its destination as well, when that exists. tsserver watches the
   files it does not have open and can hear of a write only after the next request, so of
   several moves in a row, one was placed by the text from before the previous one.
@@ -198,6 +197,13 @@ checkout while an agent works in a git worktree).
   `FormatConfigurator` detects the file's indentation and sends it to tsserver as
   `formatOptions`. `move_to_file` also sets `importModuleSpecifierEnding`: `js` when
   the project's `tsconfig.json` enables `allowImportingTsExtensions`, `auto` otherwise.
+- **Moves across projects.** tsserver computes a `move_to_file` within one project, and
+  puts a file that `tsconfig.json` leaves out in an inferred one. So `move_to_file` sends
+  its request again for each other project that holds the source, and adds the edits for
+  files it has none for yet. A project refuses to move code into a file it does not hold:
+  when the destination exists, the source is first sent with an import of it. Inferred
+  projects do not get the options of `tsconfig.json`. `TypeScriptServer` turns on
+  `allowImportingTsExtensions` for them, or imports that end in `.ts` would become `.js`.
 - **Self-imports.** When the moved code uses an interface or a type alias that the
   destination already declares, TypeScript imports it from the destination into the
   destination, which does not compile (TS2440). `shared/self-import-guard.ts` drops an
