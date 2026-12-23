@@ -1,0 +1,19 @@
+schema_version: "1.1"
+name: comment-typo
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Fix the spelling of "recieve" in the comments in src/inbox.ts.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: typo-fixed
+    type: regex
+    target: { source: file, path: src/inbox.ts }
+    pattern: '^(?![\s\S]*recieve)[\s\S]*receive'
+  - name: server-not-used
+    type: regex
+    target: trace
+    pattern: '"name":"mcp__plugin_refactor-evals_refactor__'
+    match: not_contains

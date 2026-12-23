@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The tool descriptions say what the tools do not do**: they claimed to update all imports and fix all errors, and that grep misses usages it finds. They now name what is left out, and `refactoring` describes `line` and `text`: the text has to be within one line, and `infer_return_type` needs the parameter list of an arrow function. The server instructions mention return types.
 
+### ✅ Testing
+
+- **Evals for the tool descriptions**: `evals/` gives Claude twelve requests in a small project and checks the files it leaves behind, which tools it used and whether a call failed. See `evals/README.md`.
+
 ## [4.0.0] - 2026-12-20
 
 ### ✨ Added

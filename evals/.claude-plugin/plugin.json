@@ -1,0 +1,12 @@
+{
+  "name": "refactor-evals",
+  "version": "0.0.0",
+  "description": "Test-only wrapper that loads the built server for `claude plugin eval`",
+  "mcpServers": {
+    "refactor": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/../dist/index.js"]
+    }
+  },
+  "experimental": { "evals": "cases" }
+}

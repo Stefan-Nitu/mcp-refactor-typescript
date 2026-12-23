@@ -1,0 +1,20 @@
+schema_version: "1.1"
+name: delete-file
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'src/legacy.ts isn''t used any more, delete it.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: deleted
+    type: tool_used
+    tool: Bash
+    input_match: '\brm\b.*legacy\.ts'
+  - name: no-cleanup-codebase
+    type: tool_used
+    tool: mcp__plugin_refactor-evals_refactor__workspace
+    input_match: 'cleanup_codebase'
+    min: 0
+    max: 0

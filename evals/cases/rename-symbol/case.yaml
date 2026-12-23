@@ -1,0 +1,31 @@
+schema_version: "1.1"
+name: rename-symbol
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Rename getUser to fetchUser everywhere.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: source-renamed
+    type: regex
+    target: { source: file, path: src/users.ts }
+    pattern: 'function fetchUser\('
+  - name: namespace-use-renamed
+    type: regex
+    target: { source: file, path: src/routes/orders.ts }
+    pattern: 'users\.fetchUser\('
+  - name: test-renamed
+    type: regex
+    target: { source: file, path: tests/users.test.ts }
+    pattern: '^(?![\s\S]*\bgetUser\b)[\s\S]*\bfetchUser\b'
+  - name: script-renamed
+    type: regex
+    target: { source: file, path: scripts/backfill.ts }
+    pattern: '^(?![\s\S]*\bgetUser\b)[\s\S]*\bfetchUser\b'
+  - name: used-server
+    type: regex
+    target: trace
+    pattern: '"name":"mcp__plugin_refactor-evals_refactor__'
+    arm: with-only

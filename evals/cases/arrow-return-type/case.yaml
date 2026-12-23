@@ -1,0 +1,24 @@
+schema_version: "1.1"
+name: arrow-return-type
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Give toCents in src/money.ts an explicit return type.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: type-added
+    type: regex
+    target: { source: file, path: src/money.ts }
+    pattern: 'toCents = \(amount: number\): number =>'
+  - name: no-failed-call
+    type: regex
+    target: trace
+    pattern: 'status\\*": \\*"error|Input validation error'
+    match: not_contains
+  - name: used-server
+    type: regex
+    target: trace
+    pattern: '"name":"mcp__plugin_refactor-evals_refactor__'
+    arm: with-only

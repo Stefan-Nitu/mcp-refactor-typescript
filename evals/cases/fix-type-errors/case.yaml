@@ -1,0 +1,28 @@
+schema_version: "1.1"
+name: fix-type-errors
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Fix the type errors in src/report.ts.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: import-added
+    type: regex
+    target: { source: file, path: src/report.ts }
+    pattern: 'import \{[^}]*\bformatPrice\b[^}]*\} from [''\"]\./money(\.[jt]s)?[''\"]'
+  - name: other-error-fixed
+    type: regex
+    target: { source: file, path: src/report.ts }
+    pattern: '^(?![\s\S]*limit: string[\s\S]*slice\(0, limit\))[\s\S]*function largestOrders\('
+  - name: not-suppressed
+    type: regex
+    target: { source: file, path: src/report.ts }
+    pattern: '\bas (any|unknown|never)\b|@ts-ignore|@ts-expect-error'
+    match: not_contains
+  - name: used-server
+    type: regex
+    target: trace
+    pattern: '"name":"mcp__plugin_refactor-evals_refactor__'
+    arm: with-only
