@@ -167,7 +167,7 @@ edits files also takes `preview`. `?` marks an optional parameter.
 | `move_file` | `sourcePath`, `destinationPath` | Moves a file to `destinationPath` (a full path including the filename) and updates imports. |
 | `batch_move_files` | `files`, `targetFolder` | Moves each file into `targetFolder`, one at a time, updating imports. A file that fails is reported and the others still move. |
 | `organize_imports` | `filePath` | Sorts the file's imports and removes unused ones. |
-| `fix_all` | `filePath` | Gives each error in the file the one fix TypeScript prefers, in rounds until no fixable error is left, at most 10. A fix can edit other files. Like `remove_unused`, it keeps an unused declaration that may have side effects. |
+| `fix_all` | `filePath` | Gives each error in the file the one fix TypeScript prefers, in rounds until no fixable error is left, at most 10, and lists the errors that stay. A fix can edit other files. Like `remove_unused`, it keeps an unused declaration that may have side effects. |
 | `remove_unused` | `filePath` | Removes unused imports, variables and functions, also under `noUnusedLocals` and `noUnusedParameters`. Keeps an unused declaration whose initializer may have side effects, such as `const server = app.listen(3000)`, and names it in the message. |
 | `rename` | `filePath`, `line`, `text`, `name` | Renames a symbol and every reference to it. |
 | `extract_function` | `filePath`, `line`, `text`, `name`? | Extracts `text` into a function, at module scope when TypeScript offers it. |

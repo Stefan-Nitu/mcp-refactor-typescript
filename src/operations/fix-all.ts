@@ -139,11 +139,17 @@ Try:
     }
 
     const keptNote = describeKept(kept, preview);
+    // The kept declarations are errors too, but keptNote names those
+    const leftNote = describeLeft(
+      diagnostics.filter(
+        ({ reportsUnnecessary }) => kept.length === 0 || !reportsUnnecessary,
+      ),
+    );
 
     if (staged.size === 0) {
       return {
         success: true,
-        message: `No auto-fixable errors found${keptNote}`,
+        message: `No auto-fixable errors found${keptNote}${leftNote}`,
         filesChanged: [],
       };
     }
@@ -174,7 +180,7 @@ Try:
 
     return {
       success: true,
-      message: `Applied ${editCount} fix(es) in ${staged.size} file(s)${limitNote}${keptNote}`,
+      message: `Applied ${editCount} fix(es) in ${staged.size} file(s)${limitNote}${keptNote}${leftNote}`,
       filesChanged,
       nextActions: ['organize_imports - Clean up imports after fixes'],
     };
@@ -372,4 +378,15 @@ Try:
     );
     return fixes ?? [];
   }
+}
+
+function describeLeft(errors: TSDiagnostic[]): string {
+  if (errors.length === 0) return '';
+  const lines = errors
+    .slice(0, 20)
+    .map(
+      ({ startLocation, message }) => `Line ${startLocation?.line}: ${message}`,
+    );
+  if (errors.length > 20) lines.push(`${errors.length - 20} more`);
+  return `\n\nErrors left in this file:\n${lines.map((line) => `  • ${line}`).join('\n')}`;
 }

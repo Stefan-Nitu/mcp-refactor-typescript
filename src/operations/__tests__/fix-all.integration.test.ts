@@ -363,6 +363,34 @@ export const value = 42;
     expect(await errorsOnDisk(mainPath)).toEqual([]);
   });
 
+  it('should list the errors that have no fix', async () => {
+    // Arrange - formatPrice only lacks its import, but limit has a wrong type
+    const filePath = join(testDir, 'src', 'report.ts');
+    await writeFile(
+      join(testDir, 'src', 'money.ts'),
+      'export const formatPrice = (cents: number) => String(cents / 100);\n',
+      'utf-8',
+    );
+    await writeFile(
+      filePath,
+      `export function largest(totals: number[], limit: string): string[] {
+  return totals.slice(0, limit).map(formatPrice);
+}
+`,
+      'utf-8',
+    );
+
+    // Act
+    const fixed = await operation!.execute({ filePath });
+    const again = await operation!.execute({ filePath });
+
+    // Assert
+    const left = `Errors left in this file:
+  • Line 4: Argument of type 'string' is not assignable to parameter of type 'number'.`;
+    expect(fixed.message).toBe(`Applied 1 fix(es) in 1 file(s)\n\n${left}`);
+    expect(again.message).toBe(`No auto-fixable errors found\n\n${left}`);
+  });
+
   it('should say when it stops at its round limit with fixable errors left', async () => {
     // Arrange - the import takes the one round allowed, leaving the await
     const operationWithLimit = fixAllWithRoundLimit(1);

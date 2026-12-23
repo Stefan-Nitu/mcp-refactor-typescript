@@ -193,7 +193,7 @@ export const codeQualityTool: GroupedTool = {
   title: 'Code Quality',
   description: `Fix the TypeScript errors that have a quick fix + organize imports + remove unused code in one file.
 
-vs Manual: Compiler-verified, preserves side-effects, finds hidden issues. An error without a quick fix, such as a wrong type, stays, and the result does not list it: typecheck afterwards.
+vs Manual: Compiler-verified, preserves side-effects, finds hidden issues. An error without a quick fix, such as a wrong type, stays, and the result lists it.
 
 Use when: After refactoring or before commits. Use proactively.`,
   annotations: {

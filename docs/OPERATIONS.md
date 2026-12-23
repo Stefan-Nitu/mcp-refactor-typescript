@@ -96,7 +96,8 @@ import './styles.css';               // Side-effect import kept
 **Scope**: A fix can edit other files, e.g. add `export` in the module that declares a name
 **One fix per error**: Where TypeScript offers alternatives, such as importing an undefined name or declaring a stub for it, the error gets only the one TypeScript prefers
 **Rounds**: Fixes are applied in rounds, each computed from the text the previous round left, until no fixable error is left. After 10 rounds it stops, and the message says fixable errors are left; run fix_all again to continue
-**Preview**: Runs the same rounds and writes nothing
+**Errors left**: An error without a fix, such as a wrong type, stays, and the message lists it with its line
+**Preview**: Runs the same rounds and writes nothing. It does not list the errors that would be left
 **Line numbers**: When the fixes took more than one round, a later round's edits refer to the text after the earlier rounds' edits, not to the original file
 **Side effects**: The fixes for unused code, which TypeScript offers when `noUnusedLocals` or `noUnusedParameters` makes it an error, keep what remove_unused keeps, and also a variable whose assignments may have side effects (`handle = setInterval(…)`), along with those assignments. Each is named in the message, e.g. `Kept 1 unused declaration whose assignments may have side effects: handle (line 2)`
 

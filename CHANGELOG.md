@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 🔧 Changed
 
 - **The tool descriptions say what the tools do not do**: they claimed to update all imports and fix all errors, and that grep misses usages it finds. They now name what is left out, and `refactoring` describes `line` and `text`: the text has to be within one line, and `infer_return_type` needs the parameter list of an arrow function. The server instructions mention return types.
+- **`fix_all` lists the errors it leaves**: an error without a quick fix, such as a wrong type, stayed without a word, so only a type check showed it. The message now lists what is left in the file, with the lines.
 - **The tools say how to find dead code**: `cleanup_codebase` with `preview: true` lists the unused exports and files of a project without changing anything, but its description only warned that it can delete. Such a preview no longer needs `entrypoints`.
 
 ### ✅ Testing
