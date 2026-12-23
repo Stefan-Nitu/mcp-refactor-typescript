@@ -268,6 +268,7 @@ Result: Moved symbol to /path/to/project/src/config.ts, along with Config and DE
 
 ### infer_return_type
 **What**: Add the return type TypeScript infers as an explicit annotation
+**Whole file**: Leave out `line` and `text` to do every function and method at the top level of the file. Callbacks, functions inside others, and constants with a type of their own stay as they are
 **Benefit**: Spells out object and union types too
 
 **Example**:

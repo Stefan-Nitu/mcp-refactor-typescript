@@ -285,6 +285,36 @@ describe('Grouped Tools Schema Validation', () => {
         expect(() => schema.parse(input)).not.toThrow();
       });
 
+      it('should accept infer_return_type without line and text, for the whole file', () => {
+        // Arrange
+        const input = {
+          operation: 'infer_return_type',
+          filePath: '/path/to/file.ts',
+        };
+
+        // Act & Assert
+        expect(() => schema.parse(input)).not.toThrow();
+        expect(() => schema.parse({ ...input, line: 10 })).toThrow(
+          /text is required/,
+        );
+      });
+
+      it.each(['rename', 'extract_function', 'move_to_file'])(
+        'should reject %s without line and text',
+        (operation) => {
+          // Arrange
+          const input = { operation, filePath: '/path/to/file.ts', name: 'a' };
+
+          // Act & Assert
+          expect(() => schema.parse(input)).toThrow(
+            new RegExp(`line is required for ${operation}`),
+          );
+          expect(() => schema.parse({ ...input, line: 1 })).toThrow(
+            new RegExp(`text is required for ${operation}`),
+          );
+        },
+      );
+
       it('should accept infer_return_type even with extraneous name field', () => {
         // Arrange
         const input = {

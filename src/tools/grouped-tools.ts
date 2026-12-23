@@ -223,7 +223,7 @@ Use when: After refactoring or before commits. Use proactively.`,
 export const refactoringTool: GroupedTool = {
   name: 'refactoring',
   title: 'Refactoring',
-  description: `Rename symbols, extract functions, constants or variables, move symbols to files (auto-updates imports), or write out inferred return types.
+  description: `Rename symbols, extract functions, constants or variables, move symbols to files (auto-updates imports), or write out inferred return types: of one function, or without line and text of every function in the file at once.
 
 vs Edit: under the folder of tsconfig.json, rename updates every reference (imports, JSDoc, dynamic imports) and move_to_file every import and re-export, also in tests and scripts that tsconfig.json leaves out.
 
@@ -259,10 +259,14 @@ Use when: Renaming, extracting, or moving symbols between files, or adding retur
         .number()
         .int()
         .positive('Line must be a positive integer')
-        .describe('1-based line the text is on.'),
+        .optional()
+        .describe(
+          '1-based line the text is on. Required, as is text, except that infer_return_type without both adds the return type of every function in the file.',
+        ),
       text: z
         .string()
         .min(1, 'Text cannot be empty')
+        .optional()
         .describe(
           'Exact text to act on, within one line: the name of the symbol, or the expression to extract. The first whole-word match on the line is used. A block of several lines cannot be extracted: edit it by hand. For infer_return_type on an arrow function, pass its parameter list, e.g. "(id: string)" or "()", not its name.',
         ),
@@ -296,7 +300,21 @@ Use when: Renaming, extracting, or moving symbols between files, or adding retur
       {
         message: `name is required for ${OperationName.RENAME} operation`,
       },
-    ),
+    )
+    .superRefine(({ operation, line, text }, ctx) => {
+      const isWholeFile =
+        operation === OperationName.INFER_RETURN_TYPE &&
+        line === undefined &&
+        text === undefined;
+      if (isWholeFile) return;
+      for (const [field, value] of Object.entries({ line, text })) {
+        if (value !== undefined) continue;
+        ctx.addIssue({
+          code: 'custom',
+          message: `${field} is required for ${operation} operation`,
+        });
+      }
+    }),
   async execute(args, registry) {
     return runOperation(refactoringTool, args, registry);
   },

@@ -89,6 +89,69 @@ describe('inferReturnType', () => {
     expect(content).toMatch(/name:|age:|active:/);
   });
 
+  it('should do every function in the file when no line and text are given', async () => {
+    // Arrange
+    const filePath = join(testDir, 'src', 'whole-file.ts');
+    await writeFile(
+      filePath,
+      `export function total(prices: number[]) {
+  return prices.reduce((sum, price) => sum + price, 0);
+}
+
+export const first = (prices: number[]) => prices[0];
+
+const twice = price => price * 2;
+
+export const typed: (price: number) => number = (price) => price;
+
+export function done(): void {}
+
+export class Cart {
+  constructor(private prices: number[]) {}
+
+  isEmpty() {
+    return this.prices.length === 0;
+  }
+}
+`,
+      'utf-8',
+    );
+
+    // Act
+    const response = await operation!.execute({ filePath });
+    const again = await operation!.execute({ filePath });
+
+    // Assert - callbacks, and what has a type already, stay as they are
+    expect(response.message).toBe(
+      'Added the return type of 4 functions: total, first, twice, isEmpty',
+    );
+    expect(
+      await readFile(filePath, 'utf-8'),
+    ).toBe(`export function total(prices: number[]): number {
+  return prices.reduce((sum, price) => sum + price, 0);
+}
+
+export const first = (prices: number[]): number => prices[0];
+
+const twice = (price): number => price * 2;
+
+export const typed: (price: number) => number = (price) => price;
+
+export function done(): void {}
+
+export class Cart {
+  constructor(private prices: number[]) {}
+
+  isEmpty(): boolean {
+    return this.prices.length === 0;
+  }
+}
+`);
+    expect(again.success).toBe(true);
+    expect(again.message).toBe('No function without a return type');
+    expect(again.filesChanged).toEqual([]);
+  });
+
   it('should return error when already has return type', async () => {
     // Arrange
     const filePath = join(testDir, 'src', 'typed.ts');

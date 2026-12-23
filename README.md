@@ -174,7 +174,7 @@ edits files also takes `preview`. `?` marks an optional parameter.
 | `extract_constant` | `filePath`, `line`, `text`, `name`? | Extracts `text` into a `const` in the enclosing scope. |
 | `extract_variable` | `filePath`, `line`, `text`, `name`? | Same edit as `extract_constant`: a `const` in the enclosing scope. |
 | `move_to_file` | `filePath`, `line`, `text`, `destinationPath`?, `includeHelpers`? | Moves a top-level declaration to `destinationPath`, or to a new file named after it, and updates imports. With `includeHelpers: true` it takes along the types, constants and functions that only that declaration uses. |
-| `infer_return_type` | `filePath`, `line`, `text` | Adds an explicit return type to a function. |
+| `infer_return_type` | `filePath`, `line`?, `text`? | Adds an explicit return type to a function, or without `line` and `text` to every function at the top level of the file. |
 | `find_references` | `filePath`, `line`, `text` | Lists every reference to a symbol, grouped by file. Changes nothing. |
 | `refactor_module` | `sourcePath`, `destinationPath` | `move_file`, then `organize_imports` and `fix_all` on the files the move touched, including the module at its new location. |
 | `cleanup_codebase` | `directory`, `deleteUnusedFiles`?, `entrypoints`? | Runs `organize_imports` on every `.ts` and `.tsx` file under `directory`, skipping `node_modules`, `dist` and dot-directories. With `deleteUnusedFiles: true` it first runs [tsr](https://github.com/line/tsr), which removes unused exports and **deletes files** not reachable from `entrypoints`. |

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### ✨ Added
 
 - **`move_to_file` can take helpers along**: with `includeHelpers: true`, the types, constants and functions that only the moved code uses move with it, and the message names them. Without it nothing changes: they stay, exported where needed, and the new file imports them from the old one.
+- **`infer_return_type` can do a whole file**: without `line` and `text` it adds the return type of every function and method at the top level of the file in one call.
 
 ### 🐛 Fixed
 
