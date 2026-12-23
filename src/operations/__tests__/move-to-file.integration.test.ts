@@ -409,6 +409,45 @@ export function caller() {
     expect(sourceContent).not.toContain("return 'moved';");
   });
 
+  it('should not make the destination import a type it already declares', async () => {
+    // Arrange
+    const sourcePath = join(testDir, 'src', 'utils.ts');
+    const destPath = join(testDir, 'src', 'config.ts');
+    await writeFile(
+      sourcePath,
+      `export interface Config {
+  port: number;
+}
+
+const DEFAULTS: Config = { port: 3000 };
+
+export function parseConfig(source: string): Config {
+  return { ...DEFAULTS, ...JSON.parse(source) };
+}
+`,
+      'utf-8',
+    );
+
+    // Act - DEFAULTS uses Config, which is in the destination by then
+    for (const text of ['Config', 'DEFAULTS']) {
+      const lines = (await readFile(sourcePath, 'utf-8')).split('\n');
+      const response = await operation!.execute({
+        filePath: sourcePath,
+        line: lines.findIndex((line) => line.includes(text)) + 1,
+        text,
+        destinationPath: destPath,
+      });
+      expect(response.success).toBe(true);
+    }
+
+    // Assert
+    expect(await readFile(destPath, 'utf-8')).toBe(`export interface Config {
+  port: number;
+}
+export const DEFAULTS: Config = { port: 3000 };
+`);
+  });
+
   it('should write the moved declaration with the source indentation', async () => {
     // Arrange - two-space body, declaration flush against the left margin
     const sourcePath = join(testDir, 'src', 'indent-source.ts');

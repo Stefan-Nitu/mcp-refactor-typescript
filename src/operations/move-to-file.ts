@@ -19,6 +19,7 @@ import type { EditApplicator } from './shared/edit-applicator.js';
 import type { FileOperations } from './shared/file-operations.js';
 import type { FormatConfigurator } from './shared/format-configurator.js';
 import type { ModuleSpecifierPreference } from './shared/module-specifier-preference.js';
+import { dropSelfImports } from './shared/self-import-guard.js';
 import type { TextPositionConverter } from './shared/text-position-converter.js';
 import type { TSServerGuard } from './shared/tsserver-guard.js';
 
@@ -169,6 +170,8 @@ This might indicate:
         };
       }
 
+      const compilerOptions =
+        await this.specifierPreference.compilerOptions(filePath);
       const filesChanged: RefactorResult['filesChanged'] = [];
       // Every file is read and computed before any is written: writing inside
       // this loop meant a failure part-way through could strip the symbol from
@@ -207,7 +210,11 @@ This might indicate:
           });
         } else {
           const sortedChanges = this.editApplicator.sortEdits(
-            fileEdit.textChanges,
+            await dropSelfImports(
+              fileEdit,
+              originalLines.join('\n'),
+              compilerOptions,
+            ),
           );
 
           filesChanged.push(

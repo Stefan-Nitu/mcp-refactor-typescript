@@ -195,6 +195,10 @@ checkout while an agent works in a git worktree).
   `FormatConfigurator` detects the file's indentation and sends it to tsserver as
   `formatOptions`. `move_to_file` also sets `importModuleSpecifierEnding`: `js` when
   the project's `tsconfig.json` enables `allowImportingTsExtensions`, `auto` otherwise.
+- **Self-imports.** When the moved code uses an interface or a type alias that the
+  destination already declares, TypeScript imports it from the destination into the
+  destination, which does not compile (TS2440). `shared/self-import-guard.ts` drops an
+  import that leads back to its own file and names something that file declares.
 - **Applying.** tsserver returns `{ fileName, textChanges: [{ start, end, newText }] }`
   with 1-based lines and offsets. `FileOperations` reads a file as an array of lines.
   `EditApplicator.sortEdits()` orders the changes bottom-up (for equal starts, the wider
@@ -222,7 +226,7 @@ checkout while an agent works in a git worktree).
   one of TypeScript's `unusedIdentifier` fixes, judged against the text the round
   started from. The compiler is this package's own TypeScript, loaded once on first use
   by `shared/typescript-compiler.ts`, the loader the `cleanup_codebase` entrypoint
-  check and `move_to_file`'s reading of `tsconfig.json` also use.
+  check and `move_to_file` also use.
 - **Writing.** `rename`, `fix_all` and `move_to_file` read and compute every file before
   writing any, so a failure while reading or computing writes nothing. A failure during
   the writes is not rolled back. The file moves and the extract and
