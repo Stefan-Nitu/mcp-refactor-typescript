@@ -114,6 +114,15 @@ export class FileMover {
           line: mockUpdate.line,
           offset: mockUpdate.column,
         };
+        // tsserver updates import('./x.js') itself, and a second edit would
+        // land on text the first one has already changed
+        const alreadyEdited = fileEdit.textChanges.some(
+          (change) =>
+            change.start.line === start.line &&
+            change.start.offset === start.offset,
+        );
+        if (alreadyEdited) continue;
+
         const end = {
           line: mockUpdate.line,
           offset: mockUpdate.column + mockUpdate.old.length,

@@ -278,6 +278,30 @@ describe('service', () => {
       expect(testFileContent).not.toContain("vi.mock('./service.js');");
     });
 
+    it('should update a dynamic import once when the new name has another length', async () => {
+      // Arrange
+      const oldPath = join(testDir, 'src', 'tax.ts');
+      const importerPath = join(testDir, 'src', 'lazy.ts');
+      await writeFile(oldPath, 'export const rate = 1;\n', 'utf-8');
+      await writeFile(
+        importerPath,
+        "async function load() {\n  return await import('./tax.js');\n}\n",
+        'utf-8',
+      );
+
+      // Act
+      const response = await operation!.execute({
+        sourcePath: oldPath,
+        name: 'tax-rates.ts',
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await readFile(importerPath, 'utf-8')).toBe(
+        "async function load() {\n  return await import('./tax-rates.js');\n}\n",
+      );
+    });
+
     it('should handle renaming file with exports but no importers', async () => {
       // Arrange
       const oldPath = join(testDir, 'src', 'no-importers.ts');
