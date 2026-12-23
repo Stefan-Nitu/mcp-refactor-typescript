@@ -50,12 +50,16 @@ export class OrganizeImportsOperation {
         },
       });
 
-      if (
-        !result ||
-        result.length === 0 ||
-        !result[0]?.textChanges ||
-        result[0].textChanges.length === 0
-      ) {
+      const sortedChanges = this.editApplicator.sortEdits(
+        result?.[0]?.textChanges ?? [],
+      );
+      const updatedLines = this.editApplicator.applyEdits(
+        originalLines,
+        sortedChanges,
+      );
+
+      // tsserver also takes out imports that are in order, and puts them back
+      if (updatedLines.join('\n') === originalLines.join('\n')) {
         return {
           success: true,
           message: 'No import changes needed',
@@ -63,17 +67,10 @@ export class OrganizeImportsOperation {
         };
       }
 
-      const sortedChanges = this.editApplicator.sortEdits(
-        result[0].textChanges,
-      );
       const fileChanges = this.editApplicator.buildFileChanges(
         originalLines,
         sortedChanges,
         filePath,
-      );
-      const updatedLines = this.editApplicator.applyEdits(
-        originalLines,
-        sortedChanges,
       );
 
       if (validated.preview) {
