@@ -16,6 +16,24 @@ one.
   without writing them.
 - Each response lists the changed files and every edit: line, column, old text, new text.
 
+## Why use it
+
+Claude can rename and move code by hand as well, but then it has to find and edit every
+file that uses the name. With the server that is one call, and TypeScript decides what has
+to change. Measured in a small shop app:
+
+<!-- evals:start, written by `bun run evals` -->
+| Request | With the server | Without it |
+|---|---|---|
+| Rename src/mailer.ts to src/email-client.ts. | 4 steps, 16 s, $0.08 | 20 steps, 49 s, $0.15 |
+| Rename getUser to fetchUser everywhere. | 7 steps, 35 s, $0.12 | 29 steps, 60 s, $0.18 |
+| Move parseConfig out of src/utils.ts into src/config.ts. | 8 steps, 31 s, $0.12 | 16 steps, 55 s, $0.16 |
+
+Averages of 3 runs with `claude-sonnet-5-6` on 2026-12-23. Of the runs for all 12 requests, 36 of 36 passed with the server and 36 of 36 without it.
+<!-- evals:end -->
+
+[evals/](evals/README.md) has the results of every request, and how to run them yourself.
+
 ## Installation
 
 ```bash
@@ -416,6 +434,7 @@ bun run test                 # the whole suite; build first, three test files ru
 bun test --timeout 30000 src/operations/__tests__/rename.integration.test.ts   # one file
 bun run check                # typecheck and lint
 bun run test:fresh-install   # pack, install and run the server outside this repository
+bun run evals                # what Claude does with and without the server; costs about $8
 ```
 
 [docs/TESTING.md](docs/TESTING.md) explains the test layout and how to run subsets.

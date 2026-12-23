@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### ✅ Testing
 
-- **Evals for the tool descriptions**: `evals/` gives Claude twelve requests in a small project and checks the files it leaves behind, which tools it used and whether a call failed. See `evals/README.md`.
+- **Evals for the tool descriptions**: `evals/` gives Claude twelve requests in a small project and checks the files it leaves behind, which tools it used and whether a call failed. `bun run evals` runs them with and without the server, and puts the results in the README. See `evals/README.md`.
 
 ## [4.0.0] - 2026-12-20
 
