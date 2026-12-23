@@ -452,6 +452,71 @@ export const DEFAULTS: Config = { port: 3000 };
 `);
   });
 
+  it('should write imports with the quotes of the strings in a source without imports', async () => {
+    // Arrange - TypeScript goes by the first import, and has none to go by
+    const sourcePath = join(testDir, 'src', 'labels.ts');
+    const destPath = join(testDir, 'src', 'format.ts');
+    await writeFile(
+      sourcePath,
+      `const prefix = 'item';
+
+export function label(id: number) {
+  return prefix + id;
+}
+
+export const first = label(1);
+`,
+      'utf-8',
+    );
+
+    // Act
+    const response = await operation!.execute({
+      filePath: sourcePath,
+      line: 3,
+      text: 'label',
+      destinationPath: destPath,
+    });
+
+    // Assert
+    expect(response.success).toBe(true);
+    expect(await readFile(sourcePath, 'utf-8')).toContain(
+      "import { label } from './format.js';",
+    );
+    expect(await readFile(destPath, 'utf-8')).toContain(
+      "import { prefix } from './labels.js';",
+    );
+  });
+
+  it('should write imports with the quotes of the importers when the source has no strings', async () => {
+    // Arrange
+    const sourcePath = join(testDir, 'src', 'types.ts');
+    const importerPath = join(testDir, 'src', 'server.ts');
+    await writeFile(
+      sourcePath,
+      'export interface Config {\n  port: number;\n}\n',
+      'utf-8',
+    );
+    await writeFile(
+      importerPath,
+      "import type { Config } from './types.js';\nexport const config: Config = { port: 1 };\n",
+      'utf-8',
+    );
+
+    // Act
+    const response = await operation!.execute({
+      filePath: sourcePath,
+      line: 1,
+      text: 'Config',
+      destinationPath: join(testDir, 'src', 'settings.ts'),
+    });
+
+    // Assert
+    expect(response.success).toBe(true);
+    expect(await readFile(importerPath, 'utf-8')).toBe(
+      "import type { Config } from './settings.js';\nexport const config: Config = { port: 1 };\n",
+    );
+  });
+
   it('should place a symbol by what the move before it wrote to the destination', async () => {
     // Arrange - tsserver watches the files it does not have open, and on a busy
     // machine hears of a write only after the next move. Polling makes it late

@@ -81,6 +81,17 @@ describe('FormatConfigurator', () => {
     });
   });
 
+  it('should set the quotes for imports when given', async () => {
+    // Act
+    await configurator.configureForFile('/test/file.ts', [], 'single');
+
+    // Assert
+    expect(sendRequestMock.mock.calls[0]).toMatchObject([
+      'configure',
+      { file: '/test/file.ts', preferences: { quotePreference: 'single' } },
+    ]);
+  });
+
   it('should use default 2-space indentation when no indentation detected', async () => {
     // Arrange
     const lines = ['const x = 1;'];

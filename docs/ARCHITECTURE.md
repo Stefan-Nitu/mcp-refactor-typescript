@@ -197,6 +197,9 @@ checkout while an agent works in a git worktree).
   `FormatConfigurator` detects the file's indentation and sends it to tsserver as
   `formatOptions`. `move_to_file` also sets `importModuleSpecifierEnding`: `js` when
   the project's `tsconfig.json` enables `allowImportingTsExtensions`, `auto` otherwise.
+  It sets `quotePreference` to the quotes of the first string in the source, the
+  destination or a file that imports the source (`shared/quote-style.ts`): TypeScript
+  only looks at the source's first import, and writes double quotes without one.
 - **Moves across projects.** tsserver computes a `move_to_file` within one project, and
   puts a file that `tsconfig.json` leaves out in an inferred one. So `move_to_file` sends
   its request again for each other project that holds the source, and adds the edits for

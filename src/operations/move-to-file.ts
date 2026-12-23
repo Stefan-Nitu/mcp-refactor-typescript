@@ -22,6 +22,7 @@ import type { FileDiscovery } from './shared/file-discovery.js';
 import type { FileOperations } from './shared/file-operations.js';
 import type { FormatConfigurator } from './shared/format-configurator.js';
 import type { ModuleSpecifierPreference } from './shared/module-specifier-preference.js';
+import { detectQuoteStyle } from './shared/quote-style.js';
 import { dropSelfImports } from './shared/self-import-guard.js';
 import type { TextPositionConverter } from './shared/text-position-converter.js';
 import type { TSServerGuard } from './shared/tsserver-guard.js';
@@ -153,7 +154,15 @@ Tips:
         };
       }
 
-      await this.formatConfigurator.configureForFile(filePath, lines);
+      await this.formatConfigurator.configureForFile(
+        filePath,
+        lines,
+        await detectQuoteStyle([
+          filePath,
+          ...(existingDestination ? [existingDestination] : []),
+          ...discovery.relatedFiles,
+        ]),
+      );
 
       await this.specifierPreference.configureForFile(filePath);
 
