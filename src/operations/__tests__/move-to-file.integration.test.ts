@@ -941,6 +941,204 @@ export const last = 1;
     });
   });
 
+  describe('uses that TypeScript overlooks', () => {
+    /** Both files after the function `move`, or `text`, left the first */
+    async function afterMoving(
+      source: string,
+      text = 'move',
+      extension = 'ts',
+    ) {
+      const sourcePath = join(testDir, 'src', `utils.${extension}`);
+      const destinationPath = join(testDir, 'src', `config.${extension}`);
+      await writeFile(
+        join(testDir, 'src', 'port.ts'),
+        'export const port = 1;\n',
+        'utf-8',
+      );
+      await writeFile(sourcePath, source, 'utf-8');
+
+      const response = await operation!.execute({
+        filePath: sourcePath,
+        line: source.split('\n').findIndex((line) => line.includes(text)) + 1,
+        text,
+        destinationPath,
+      });
+      expect(response.success).toBe(true);
+
+      return {
+        source: await readFile(sourcePath, 'utf-8'),
+        destination: await readFile(destinationPath, 'utf-8'),
+      };
+    }
+
+    it('should import the symbol back when the rest uses it only as { move }', async () => {
+      const { source, destination } = await afterMoving(`function move() {
+  return 'moved';
+}
+
+export const api = { move };
+`);
+
+      expect(source).toBe(`import { move } from './config.js';
+
+export const api = { move };
+`);
+      expect(destination).toBe(`export function move() {
+  return 'moved';
+}
+`);
+    });
+
+    it('should import what the moved code uses only as { limit, port }', async () => {
+      const { source, destination } =
+        await afterMoving(`import { port } from './port.js';
+
+const limit = 1;
+
+export function move() {
+  return { limit, port };
+}
+
+export const last = limit;
+`);
+
+      expect(source.trimStart()).toBe(`export const limit = 1;
+
+export const last = limit;
+`);
+      expect(destination).toContain("import { limit } from './utils.js';");
+      expect(destination).toContain("import { port } from './port.js';");
+      expect(destination).toEndWith(`export function move() {
+  return { limit, port };
+}
+`);
+    });
+
+    it('should keep an import that the rest uses only as { port }', async () => {
+      const { source } = await afterMoving(`import { port } from './port.js';
+
+export function move() {
+  return port;
+}
+
+export const api = { port };
+`);
+
+      expect(source).toBe(`import { port } from './port.js';
+
+export const api = { port };
+`);
+    });
+
+    it('should not take a local variable for a constant of the file', async () => {
+      const { source, destination } = await afterMoving(`const port = 'a';
+
+export function move() {
+  const port = 'b';
+  return { port };
+}
+
+export const last = port;
+`);
+
+      expect(source).toBe(`const port = 'a';
+
+export const last = port;
+`);
+      expect(destination).not.toContain('import');
+    });
+
+    it('should import what the moved code uses from a destructuring that stays', async () => {
+      const { source, destination } =
+        await afterMoving(`const { x: { a = 1 }, y: [b, ...others] } = { x: { a: 1 }, y: [2, 3] };
+
+export function move() {
+  return [a, others, 'moved'];
+}
+
+export const last = [a, b, others];
+`);
+
+      expect(
+        source,
+      ).toBe(`export const { x: { a = 1 }, y: [b, ...others] } = { x: { a: 1 }, y: [2, 3] };
+
+export const last = [a, b, others];
+`);
+      expect(destination).toContain("import { a, others } from './utils.js';");
+    });
+
+    it('should keep exporting a symbol that the file has in an export list', async () => {
+      const { source, destination } = await afterMoving(`function move() {
+  return 'moved';
+}
+
+const last = 1;
+
+export { last, move };
+`);
+
+      expect(source).toBe(`import { move } from './config.js';
+
+const last = 1;
+
+export { last, move };
+`);
+      expect(destination).toBe(`export function move() {
+  return 'moved';
+}
+`);
+    });
+
+    it.each(['module.exports = { last, move };', 'exports.move = move;'])(
+      'should export the symbol from its new CommonJS file: %s',
+      async (exported) => {
+        const { source, destination } = await afterMoving(
+          `function move() {
+  return 'moved';
+}
+
+const last = 1;
+
+${exported}
+`,
+          'move',
+          'js',
+        );
+
+        expect(source).toMatch(
+          /^const \{ move \} = require\('\.\/config(\.js)?'\);/,
+        );
+        expect(source).toEndWith(`const last = 1;\n\n${exported}\n`);
+        expect(destination).toBe(`function move() {
+  return 'moved';
+}
+exports.move = move;
+`);
+      },
+    );
+
+    it('should keep exporting a type that the file has in an export list', async () => {
+      const { source, destination } = await afterMoving(
+        `interface Config {
+  name: 'config';
+}
+
+const last = 1;
+
+export { type Config, last };
+`,
+        'Config',
+      );
+
+      expect(source).toMatch(
+        /^import (type )?\{ Config \} from '.\/config.js';/,
+      );
+      expect(source).toContain('export { type Config, last };');
+      expect(destination).toStartWith('export interface Config {');
+    });
+  });
+
   describe('files in another project', () => {
     /** Writes files given by their path in the workspace, removed after the test */
     async function writeFiles(files: Record<string, string>): Promise<void> {

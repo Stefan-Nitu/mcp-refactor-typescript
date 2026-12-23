@@ -79,4 +79,67 @@ export function pick(key: string) {
     // Assert
     expect(copy?.text).toEndWith(`const table = {};\n\n${overloads}`);
   });
+
+  describe('for uses that TypeScript overlooks', () => {
+    const source = `const {
+  a = port,
+  list: [b],
+} = settings;
+
+function move() {
+  return { a, b };
+}
+
+exports.move = move;
+`;
+
+    it('should spell them out without shifting what stays', async () => {
+      // Act
+      const copy = await copyFor('move', source, false);
+
+      // Assert - edits for the copy are applied to the file, by line and offset
+      const lines = copy!.text.split('\n');
+      for (const [index, line] of source.split('\n').entries()) {
+        expect(lines[index]).toHaveLength(line.length);
+      }
+      expect(lines.slice(0, 4)).toEqual([
+        'const  ',
+        '  a       ,',
+        '         b  ',
+        '  = settings;',
+      ]);
+      expect(lines[9]).toBe('exports.____ = move;');
+      expect(copy!.text).toEndWith(
+        '\nfunction move() {\n  return { a, b };\n}\nvoid [a, b];',
+      );
+    });
+
+    it('should take the extra statement out of the moved code again', async () => {
+      // Arrange
+      const copy = await copyFor('move', source, false);
+      const at = { line: 1, offset: 1 };
+      const change = (newText: string) => ({ start: at, end: at, newText });
+
+      // Act
+      const [restored] = copy!.restore([
+        {
+          fileName: '/config.ts',
+          textChanges: [change('function move() {}\nvoid [a, b];\n')],
+        },
+      ]);
+
+      // Assert
+      expect(restored.textChanges).toEqual([change('function move() {}\n')]);
+    });
+
+    it('should refuse to go on when that statement cannot be found', async () => {
+      // Arrange - it would end up in the file
+      const copy = await copyFor('move', source, false);
+
+      // Act & Assert
+      expect(() =>
+        copy!.restore([{ fileName: '/config.ts', textChanges: [] }]),
+      ).toThrow('unknown way');
+    });
+  });
 });

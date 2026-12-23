@@ -218,6 +218,13 @@ checkout while an agent works in a git worktree).
   in the file that the symbol uses, itself or through another, and asks tsserver for the
   `references` of each. One that anything else uses stays, and so does what only that one
   uses. A comment that a blank line separates from a declaration stays as well.
+- **Overlooked uses.** TypeScript takes the name in `{ name }`, in an object or an export
+  list, for a declaration. So it adds no import for it, and can remove one that is still
+  needed. It does not count `const { name } = …` among the declarations of a file either.
+  `shared/overlooked-uses.ts` finds both. The copy uses such names in an extra statement,
+  which is taken out of the moved code again, and turns the destructuring into a list of
+  names of the same length. It also hides the name under which a CommonJS file exports the
+  moved code, or TypeScript would not export it from the new file.
 - **Self-imports.** When the moved code uses an interface or a type alias that the
   destination already declares, TypeScript imports it from the destination into the
   destination, which does not compile (TS2440). `shared/self-import-guard.ts` drops an

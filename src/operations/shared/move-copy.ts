@@ -3,6 +3,7 @@ import type { SourceFile, Statement } from 'typescript';
 import type { TypeScriptServer } from '../../language-servers/typescript/tsserver-client.js';
 import type { TSFileEdit } from '../../language-servers/typescript/tsserver-types.js';
 import { findHelpers } from './helper-finder.js';
+import { findOverlookedUses, flatten } from './overlooked-uses.js';
 import { type Position, positionOf, statementAt } from './text-offsets.js';
 import { declaredNames } from './top-level-names.js';
 import { loadCompiler, type TypeScriptModule } from './typescript-compiler.js';
@@ -23,7 +24,8 @@ export interface MoveCopy {
  *
  * TypeScript moves one range of a file. So in the copy, all that moves is
  * blanked out in place and repeated at the end, where it is one range, and
- * everything that stays keeps its position.
+ * everything that stays keeps its position. The copy also spells out the uses
+ * that TypeScript overlooks.
  */
 export async function copyForMove(
   tsServer: TypeScriptServer,
@@ -32,7 +34,8 @@ export async function copyForMove(
   position: Position,
   includeHelpers: boolean,
 ): Promise<MoveCopy | undefined> {
-  // Our own TypeScript rather than the project's is enough: it only parses
+  // Our own TypeScript rather than the project's is enough: it looks at the
+  // syntax and the scopes of this one file
   const ts = await loadCompiler();
   const file = ts.createSourceFile(
     filePath,
@@ -56,7 +59,21 @@ export async function copyForMove(
     : new Set<Statement>();
 
   const moving = new Set([...symbol, ...helpers]);
-  if (moving.size === 1) return undefined;
+  const { byMoved, byRest, patterns, exportNames } = findOverlookedUses(
+    ts,
+    file,
+    moving,
+  );
+  const isOverlooking = [
+    byMoved,
+    byRest.values,
+    byRest.types,
+    patterns,
+    exportNames,
+  ].some((uses) => uses.length > 0);
+  if (!isOverlooking && (!includeHelpers || moving.size === 1)) {
+    return undefined;
+  }
 
   const parts = file.statements
     .filter((statement) => moving.has(statement))
@@ -69,13 +86,22 @@ export async function copyForMove(
       replacement +
       rest.slice(start + replacement.length);
   };
+  for (const pattern of patterns) {
+    replace(pattern.getStart(), flatten(ts, pattern));
+  }
+  for (const name of exportNames) {
+    replace(name.getStart(), '_'.repeat(name.getText().length));
+  }
   for (const { start, end } of parts) {
     replace(start, text.slice(start, end).replace(/\S/g, ' '));
   }
 
-  // The semicolon keeps a comment that stays from being taken for one of the
-  // first part
-  const before = `${rest}\n;\n`;
+  // Also keeps a comment that stays from being taken for one of the first part
+  const usedByRest = `void ([${byRest.values}]${byRest.types.length > 0 ? ` as [${byRest.types}]` : ''});`;
+  const usedByMoved =
+    byMoved.length > 0 ? `void [${byMoved.join(', ')}];` : undefined;
+
+  const before = `${rest}\n${usedByRest}\n`;
   // Spaced as in the file, except above a comment: TypeScript would print that
   // blank line below the comment
   const block = parts.map(({ start, end }, index) => {
@@ -83,7 +109,8 @@ export async function copyForMove(
       index > 0 && text[start] !== '/' && /\n\s*\n$/.test(text.slice(0, start));
     return (spaced ? '\n' : '') + text.slice(start, end);
   });
-  const copy = before + block.join('\n');
+  const copy =
+    before + [...block, ...(usedByMoved ? [usedByMoved] : [])].join('\n');
   const start = positionOf(copy, before.length);
   const end = positionOf(copy, copy.length);
 
@@ -99,9 +126,25 @@ export async function copyForMove(
       .filter((statement) => helpers.has(statement))
       .flatMap((statement) => declaredNames(ts, statement))
       .map((name) => name.text),
-    restore: (edits) =>
-      edits.map((edit) => {
-        if (resolve(edit.fileName) !== filePath) return edit;
+    restore: (edits) => {
+      let isClean = !usedByMoved;
+      const restored = edits.map((edit) => {
+        if (resolve(edit.fileName) !== filePath) {
+          return {
+            ...edit,
+            textChanges: edit.textChanges.map((change) => {
+              const [before, after] = usedByMoved
+                ? splitAtLast(change.newText, usedByMoved)
+                : [change.newText];
+              if (after === undefined) return change;
+              isClean = true;
+              return {
+                ...change,
+                newText: before + after.replace(/^\r?\n/, ''),
+              };
+            }),
+          };
+        }
         return {
           ...edit,
           textChanges: [
@@ -115,8 +158,20 @@ export async function copyForMove(
             })),
           ],
         };
-      }),
+      });
+      if (!isClean) {
+        throw new Error('TypeScript printed the moved code in an unknown way');
+      }
+      return restored;
+    },
   };
+}
+
+function splitAtLast(text: string, separator: string): [string, string?] {
+  const at = text.lastIndexOf(separator);
+  return at < 0
+    ? [text]
+    : [text.slice(0, at), text.slice(at + separator.length)];
 }
 
 /** Where a statement starts and ends with its comments */
