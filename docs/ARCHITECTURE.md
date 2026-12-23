@@ -355,6 +355,11 @@ hand.
 
 ## Shutdown
 
-SIGINT, SIGTERM, or the end of stdin (the client disconnecting) closes the MCP server,
-stops tsserver and exits with code 0. If that takes more than 5 seconds, the process
-exits with code 1.
+SIGINT, SIGTERM, the end of stdin (the client disconnecting) or the closing of stdout
+closes the MCP server, stops tsserver and exits with code 0. If that takes more than 5
+seconds, the process exits with code 1. Stdout counts because the SDK stops reading stdin
+when it cannot write an answer, so the end of stdin then goes unnoticed.
+
+Before it exits, the server waits until its log is written, but one second at most: the
+client may be gone, or may never have read the log. `src/utils/logger.ts` switches off
+pino's own flush on exit, which waits without a limit.

@@ -169,11 +169,10 @@ async function main() {
     cleanupStarted = true;
 
     logger.info('Shutting down...');
-    flushLogs();
 
-    const timeoutId = setTimeout(() => {
+    const timeoutId = setTimeout(async () => {
       logger.error('Cleanup timeout - forcing exit after 5 seconds');
-      flushLogs();
+      await flushLogs();
       process.exit(1);
     }, 5000);
 
@@ -183,11 +182,12 @@ async function main() {
 
       clearTimeout(timeoutId);
       logger.info('Cleanup completed successfully');
+      await flushLogs();
       process.exit(0);
     } catch (error) {
       clearTimeout(timeoutId);
       logger.error({ err: error }, 'Error during cleanup');
-      flushLogs();
+      await flushLogs();
       process.exit(1);
     }
   };
@@ -197,11 +197,15 @@ async function main() {
 
   process.stdin.once('end', cleanup);
   process.stdin.once('close', cleanup);
+  // When it cannot write an answer, the SDK stops reading stdin, and neither of
+  // the two above comes any more
+  process.stdout.once('close', cleanup);
 
   logger.info('Server started with tsserver (TypeScript/JavaScript support)');
 }
 
-main().catch((error) => {
+main().catch(async (error) => {
   logger.error({ err: error }, 'Fatal error');
+  await flushLogs();
   process.exit(1);
 });

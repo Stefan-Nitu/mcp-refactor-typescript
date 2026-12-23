@@ -150,6 +150,23 @@ for `exec`; a single quote in a pattern closed the quoting, and the rest ran as 
 own command. Escaping is the wrong fix. Pass an argument array to `execFile` or
 `spawn` without `shell: true`, so no shell ever parses it.
 
+## sonic-boom never gives up on a log it cannot write
+
+Pino writes through sonic-boom, whose `flushSync()` sleeps and tries again after every
+write error, without a limit. `retryEAGAIN` can stop it when the pipe is full, but it is
+not asked about `EPIPE`. Pino calls `flushSync()` in its exit hook, so the server hung in
+`process.exit()` when the client was gone or had never read stderr. The event loop was
+blocked, so the 5-second emergency exit could not fire either. `src/utils/logger.ts`
+switches `flushSync()` off and waits with `flush()` and a time limit.
+
+Writing synchronously is no way out. With `sync: true` the server stops answering once
+nobody reads the log and the pipe is full, and so would logging to `process.stderr` on
+Windows, where Node writes to pipes synchronously.
+
+`process.exit()` also waits for libuv's threads, and one that is blocked writing to a full
+pipe never finishes. Here none is, because stderr is non-blocking: Node switches it as
+soon as anything reads `process.stderr`, and `assert`, which sonic-boom loads, does.
+
 ## A code fix with no `fixId` never comes back from `getCombinedCodeFix`
 
 `getCodeFixes` returns every fix for a diagnostic, but only a fix that belongs to a
