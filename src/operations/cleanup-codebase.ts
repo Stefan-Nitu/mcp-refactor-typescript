@@ -3,7 +3,6 @@
  */
 
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { readdir, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, extname, join, resolve } from 'node:path';
@@ -15,6 +14,7 @@ import type {
 } from '../language-servers/typescript/tsserver-client.js';
 import { formatValidationError } from '../utils/validation-error.js';
 import type { OrganizeImportsOperation } from './organize-imports.js';
+import { findNearestTsconfigDirectory } from './shared/file-discovery.js';
 import type { TSServerGuard } from './shared/tsserver-guard.js';
 import { loadCompiler } from './shared/typescript-compiler.js';
 
@@ -59,16 +59,6 @@ function runTsr(flags: string[], entrypoints: string, cwd: string) {
       timeout: 60000,
     },
   );
-}
-
-function findNearestTsconfigDirectory(directory: string): string | null {
-  let current = directory;
-  while (!existsSync(join(current, 'tsconfig.json'))) {
-    const parent = dirname(current);
-    if (parent === current) return null;
-    current = parent;
-  }
-  return current;
 }
 
 /**

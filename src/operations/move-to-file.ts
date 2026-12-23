@@ -23,6 +23,10 @@ import type { FileOperations } from './shared/file-operations.js';
 import type { FormatConfigurator } from './shared/format-configurator.js';
 import type { ModuleSpecifierPreference } from './shared/module-specifier-preference.js';
 import { copyForMove } from './shared/move-copy.js';
+import {
+  followMovedExports,
+  movedExports,
+} from './shared/moved-export-follower.js';
 import { detectQuoteStyle } from './shared/quote-style.js';
 import { dropSelfImports } from './shared/self-import-guard.js';
 import type { TextPositionConverter } from './shared/text-position-converter.js';
@@ -223,6 +227,12 @@ This might indicate:
         copy?.text ?? lines.join('\n'),
         existingDestination,
       );
+      const unclear = await this.addReexports(
+        fileEdits,
+        filePath,
+        lines,
+        resolvedDestination,
+      );
       const compilerOptions =
         await this.specifierPreference.compilerOptions(filePath);
       const filesChanged: RefactorResult['filesChanged'] = [];
@@ -294,10 +304,12 @@ This might indicate:
         }
       }
 
-      const warningMessage = this.fileDiscovery.buildWarningMessage(
-        discovery,
-        'imports',
-      );
+      const unclearMessage = unclear.length
+        ? `\n\nWarning: These lines load the old file and may need the moved symbol from the new one. Check them by hand:\n${unclear.map((line) => `  • ${line}`).join('\n')}`
+        : '';
+      const warningMessage =
+        unclearMessage +
+        this.fileDiscovery.buildWarningMessage(discovery, 'imports');
 
       if (validated.preview) {
         return {
@@ -386,5 +398,62 @@ Try:
       }
     }
     return [...byFile.values()];
+  }
+
+  /**
+   * TypeScript only moves `import` statements along. This adds the re-exports
+   * and dynamic imports to `edits`, and returns the lines to check by hand.
+   */
+  private async addReexports(
+    edits: TSFileEdit[],
+    filePath: string,
+    lines: string[],
+    destination = edits.find(({ fileName }) => !existsSync(fileName))?.fileName,
+  ): Promise<string[]> {
+    const editOf = (path: string) =>
+      edits.find(({ fileName }) => this.fileOps.resolvePath(fileName) === path);
+    const linesAfter = this.editApplicator.applyEdits(
+      lines,
+      this.editApplicator.sortEdits(editOf(filePath)?.textChanges ?? []),
+    );
+    const moved = await movedExports(
+      filePath,
+      lines.join('\n'),
+      linesAfter.join('\n'),
+    );
+    if (!destination || moved.size === 0) return [];
+
+    // Renaming the file would change every path that leads to it, so tsserver
+    // finds them all here, with what each becomes
+    const paths = await this.tsServer.sendRequest<TSFileEdit[]>(
+      'getEditsForFileRename',
+      { oldFilePath: filePath, newFilePath: destination },
+    );
+
+    const unclear: string[] = [];
+    for (const { fileName, textChanges } of paths ?? []) {
+      const path = this.fileOps.resolvePath(fileName);
+      const isMoving =
+        path === filePath || path === this.fileOps.resolvePath(destination);
+      // tsconfig.json is there too when it lists the file
+      if (isMoving || path.endsWith('.json')) continue;
+
+      const fileLines = await this.fileOps.readLines(path);
+      const found = await followMovedExports(
+        path,
+        fileLines.join('\n'),
+        textChanges,
+        moved,
+      );
+      if (found.textChanges.length > 0) {
+        const edit = editOf(path);
+        if (edit) edit.textChanges.push(...found.textChanges);
+        else edits.push({ fileName, textChanges: found.textChanges });
+      }
+      for (const line of found.unclear) {
+        unclear.push(`${path}:${line}: ${fileLines[line - 1].trim()}`);
+      }
+    }
+    return unclear;
   }
 }

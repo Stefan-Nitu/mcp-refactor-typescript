@@ -392,6 +392,40 @@ describe('service', () => {
       );
     });
 
+    it('should update the other tests when a test helper outside tsconfig.json is renamed', async () => {
+      // Arrange
+      const oldPath = join(testDir, 'test', 'session.ts');
+      const importerPath = join(testDir, 'test', 'login.test.ts');
+      const mockerPath = join(testDir, 'test', 'logout.test.ts');
+      await mkdir(join(testDir, 'test'), { recursive: true });
+      await writeFile(oldPath, 'export function signIn() {}\n', 'utf-8');
+      await writeFile(
+        importerPath,
+        "import { signIn } from './session.js';\nsignIn();\n",
+        'utf-8',
+      );
+      await writeFile(
+        mockerPath,
+        "vi.mock('./session.js', () => ({}));\n",
+        'utf-8',
+      );
+
+      // Act
+      const response = await operation!.execute({
+        sourcePath: oldPath,
+        name: 'account.ts',
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await readFile(importerPath, 'utf-8')).toBe(
+        "import { signIn } from './account.js';\nsignIn();\n",
+      );
+      expect(await readFile(mockerPath, 'utf-8')).toBe(
+        "vi.mock('./account.js', () => ({}));\n",
+      );
+    });
+
     it('should update a dynamic import once when the new name has another length', async () => {
       // Arrange
       const oldPath = join(testDir, 'src', 'tax.ts');

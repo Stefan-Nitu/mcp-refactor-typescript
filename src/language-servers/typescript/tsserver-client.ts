@@ -54,6 +54,16 @@ interface SentFile {
   size: number;
 }
 
+async function readFromDisk(
+  filePath: string,
+): Promise<{ fileContent: string; sent: SentFile }> {
+  // Taken before the read, so a write landing between the two leaves the
+  // recorded mtime behind the file and the next sync sends it again
+  const { mtimeMs, size } = await stat(filePath);
+  const fileContent = await readFile(filePath, 'utf8');
+  return { fileContent, sent: { mtimeMs, size } };
+}
+
 /** A crashing tsserver prints a full stack trace; the Error line carries the cause */
 function summarizeStderr(stderr: string): string {
   const lines = stderr
@@ -348,12 +358,36 @@ export class TypeScriptServer {
   // so later requests still see the file, and the reply 5.6+ does send
   // matches no pending request and is dropped
   async openFile(filePath: string): Promise<void> {
-    // Taken before the read, so a write landing between the two leaves the
-    // recorded mtime behind the file and the next sync sends it again
-    const { mtimeMs, size } = await stat(filePath);
-    const content = await readFile(filePath, 'utf8');
-    this.send('open', { file: filePath, fileContent: content });
-    this.openFiles.set(filePath, { mtimeMs, size });
+    const { fileContent, sent } = await readFromDisk(filePath);
+    this.send('open', { file: filePath, fileContent });
+    this.openFiles.set(filePath, sent);
+  }
+
+  /**
+   * Opens files as they are on disk, and closes those that are gone, in one
+   * request. tsserver rebuilds its program for each request that changes a
+   * file: with an `open` for each, the move after one that changed 100 files of
+   * 1,000 took 2.4 seconds instead of 0.1.
+   */
+  async openAll(filePaths: string[]): Promise<void> {
+    const onDisk = await Promise.all(
+      filePaths.map((filePath) => readFromDisk(filePath).catch(() => null)),
+    );
+    const openFiles: Array<{ file: string; fileContent: string }> = [];
+    const closedFiles: string[] = [];
+    filePaths.forEach((file, index) => {
+      const found = onDisk[index];
+      if (found) {
+        openFiles.push({ file, fileContent: found.fileContent });
+        this.openFiles.set(file, found.sent);
+      } else if (this.openFiles.delete(file)) {
+        closedFiles.push(file);
+      }
+    });
+
+    if (openFiles.length > 0 || closedFiles.length > 0) {
+      this.send('updateOpen', { openFiles, closedFiles });
+    }
   }
 
   /**
@@ -380,27 +414,15 @@ export class TypeScriptServer {
    * An unchanged file costs one stat.
    */
   async syncOpenFiles(): Promise<void> {
-    await Promise.all(
+    const changed = await Promise.all(
       Array.from(this.openFiles, async ([filePath, sent]) => {
         const onDisk = await stat(filePath).catch(() => null);
-        if (!onDisk) {
-          await this.closeFile(filePath);
-        } else if (
-          onDisk.mtimeMs !== sent.mtimeMs ||
-          onDisk.size !== sent.size
-        ) {
-          // One deleted between the stat above and the read is closed instead,
-          // leaving tsserver to read the disk for itself
-          await this.openFile(filePath).catch(() => this.closeFile(filePath));
-        }
+        const isCurrent =
+          onDisk?.mtimeMs === sent.mtimeMs && onDisk.size === sent.size;
+        return isCurrent ? [] : [filePath];
       }),
     );
-  }
-
-  async reloadFile(filePath: string): Promise<void> {
-    await this.closeFile(filePath);
-    await this.openFile(filePath);
-    logger.debug({ filePath }, 'Reloaded file in tsserver');
+    await this.openAll(changed.flat());
   }
 
   isProjectLoaded(): boolean {

@@ -1231,6 +1231,33 @@ export function parseConfig() {
 `);
     });
 
+    it('should update the other tests when the symbol moves out of a test helper', async () => {
+      // Arrange
+      await writeFiles({
+        'tests/helpers.ts': 'export function signIn() {}\n',
+        'tests/login.test.ts':
+          "import { signIn } from './helpers.js';\nsignIn();\n",
+        'tests/logout.test.ts':
+          "import { signIn } from './helpers.js';\nsignIn();\n",
+      });
+
+      // Act
+      const response = await operation!.execute({
+        filePath: join(testDir, 'tests/helpers.ts'),
+        line: 1,
+        text: 'signIn',
+        destinationPath: join(testDir, 'tests/session.ts'),
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      for (const path of ['tests/login.test.ts', 'tests/logout.test.ts']) {
+        expect(await read(path)).toBe(
+          "import { signIn } from './session.js';\nsignIn();\n",
+        );
+      }
+    });
+
     it('should move the symbol when a test imports it by a path tsserver cannot resolve', async () => {
       // Arrange
       const test = "import { parseConfig } from '@/utils';\nparseConfig();\n";
@@ -1420,12 +1447,14 @@ export function parseConfig() {
         previewed.filesChanged.map((change) => readFile(change.path, 'utf-8')),
       );
 
+      // The operation applies the edits of the source once to see what moved,
+      // then those of each file, so this fails on the second file
       const fileOps = new RecordingFileOperations();
       const failingMove = new MoveToFileOperation(
         testServer!,
         fileOps,
         new TextPositionConverter(),
-        new FailingEditApplicator(2),
+        new FailingEditApplicator(3),
         new FormatConfigurator(testServer!, new IndentationDetector()),
         new TSServerGuard(testServer!),
         new ModuleSpecifierPreference(testServer!),

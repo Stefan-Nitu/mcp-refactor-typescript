@@ -17,6 +17,7 @@ import {
   describe,
   expect,
   it,
+  spyOn,
 } from 'bun:test';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -25,6 +26,7 @@ import type { FindReferencesOperation } from '../find-references.js';
 import type { RenameOperation } from '../rename.js';
 import {
   createFindReferencesOperation,
+  createMoveFileOperation,
   createRenameOperation,
 } from '../shared/operation-factory.js';
 import {
@@ -144,5 +146,45 @@ describe('tsserver view of files changed on disk', () => {
     expect(response.filesChanged.map((change) => change.path).sort()).toEqual(
       [aPath, bPath].sort(),
     );
+  });
+
+  // tsserver rebuilds its program for each request that opens a changed file.
+  // After moving a file with 1,000 importers, the next call timed out
+  it('should not send the importers of a moved file one by one', async () => {
+    // Arrange
+    const importers = Array.from({ length: 10 }, (_, index) =>
+      join(testDir, 'src', `importer${index}.ts`),
+    );
+    for (const path of importers) {
+      await writeFile(path, "import { foo } from './a.js';\nfoo();\n", 'utf-8');
+    }
+    const send = spyOn(
+      testServer as unknown as { send(command: string): number },
+      'send',
+    );
+    const movedPath = join(testDir, 'src', 'lib', 'a.ts');
+
+    // Act - the rename starts by catching up with what the move wrote
+    await createMoveFileOperation(testServer!).execute({
+      sourcePath: aPath,
+      destinationPath: movedPath,
+    });
+    await rename!.execute({
+      filePath: movedPath,
+      line: 1,
+      text: 'foo',
+      name: 'bar',
+    });
+
+    // Assert
+    for (const path of importers) {
+      expect(await readFile(path, 'utf-8')).toBe(
+        "import { bar } from './lib/a.js';\nbar();\n",
+      );
+    }
+    const requests = send.mock.calls.filter(([command]) =>
+      /open|close/i.test(command),
+    );
+    expect(requests.length).toBeLessThan(importers.length);
   });
 });

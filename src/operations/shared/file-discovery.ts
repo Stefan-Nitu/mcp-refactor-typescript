@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { TypeScriptServer } from '../../language-servers/typescript/tsserver-client.js';
@@ -13,7 +14,7 @@ interface Discovery extends ProjectStatus {
   relatedFiles: string[];
 }
 
-function wholeWord(text: string): RegExp {
+export function wholeWord(text: string): RegExp {
   const escaped = text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
   return new RegExp(
     `(?<![\\p{ID_Continue}$])${escaped}(?![\\p{ID_Continue}$])`,
@@ -28,6 +29,26 @@ function wholeWord(text: string): RegExp {
 function importOf(file: string): RegExp {
   const name = basename(file).replace(/\.(d\.)?[cm]?[jt]sx?$/, '');
   return name === 'index' ? /^/ : wholeWord(name);
+}
+
+export function findNearestTsconfigDirectory(directory: string): string | null {
+  let current = directory;
+  while (!existsSync(join(current, 'tsconfig.json'))) {
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+  return current;
+}
+
+/**
+ * The folder to search for importers of `file`. One that tsconfig.json leaves
+ * out is in a project that tsserver calls `/dev/null/inferredProject1*`.
+ */
+function folderToSearch(file: string, configFileName: string): string | null {
+  return configFileName.endsWith('.json')
+    ? dirname(configFileName)
+    : findNearestTsconfigDirectory(dirname(file));
 }
 
 export class FileDiscovery {
@@ -64,11 +85,12 @@ export class FileDiscovery {
     const projectInfo = await this.tsServer.sendRequest<{
       configFileName: string;
     }>('projectInfo', { file, needFileNameList: false });
-    if (!projectInfo?.configFileName) return [];
+    const folder =
+      projectInfo?.configFileName &&
+      folderToSearch(file, projectInfo.configFileName);
+    if (!folder) return [];
 
-    const files = await this.scanTypeScriptFiles(
-      dirname(projectInfo.configFileName),
-    );
+    const files = await this.scanTypeScriptFiles(folder);
     return this.matching(
       files.filter((found) => found !== file),
       [importOf(file)],
@@ -219,7 +241,7 @@ export class FileDiscovery {
     symbol?: string,
   ): Promise<string[]> {
     const importingFiles = new Set<string>();
-    const scannedProjects = new Set<string>();
+    const scannedFolders = new Set<string>();
     const mentions = files.map(importOf);
     if (symbol) mentions.push(wholeWord(symbol));
 
@@ -248,14 +270,16 @@ export class FileDiscovery {
         needFileNameList: true,
       });
 
-      const config = projectInfo?.configFileName;
-      if (!config || scannedProjects.has(config)) continue;
-      scannedProjects.add(config);
+      const folder =
+        projectInfo?.configFileName &&
+        folderToSearch(file, projectInfo.configFileName);
+      if (!folder || scannedFolders.has(folder)) continue;
+      scannedFolders.add(folder);
 
       const knownFiles = new Set(projectInfo.fileNames || []);
-      const unknownFiles = (
-        await this.scanTypeScriptFiles(dirname(config))
-      ).filter((found) => !knownFiles.has(found) && !files.includes(found));
+      const unknownFiles = (await this.scanTypeScriptFiles(folder)).filter(
+        (found) => !knownFiles.has(found) && !files.includes(found),
+      );
       // Loading a file into tsserver costs far more than reading it: opening
       // all 2,000 tests of a large project made a rename take 18 seconds
       for (const found of await this.matching(unknownFiles, mentions)) {
@@ -263,20 +287,8 @@ export class FileDiscovery {
       }
     }
 
-    if (importingFiles.size > 0) {
-      logger.debug(
-        { count: importingFiles.size },
-        'Opening importing files in parallel',
-      );
-
-      await Promise.all(
-        Array.from(importingFiles).map((file) =>
-          this.tsServer.openFile(file).catch((error) => {
-            logger.debug({ file, error }, 'Failed to open importing file');
-          }),
-        ),
-      );
-    }
+    logger.debug({ count: importingFiles.size }, 'Opening importing files');
+    await this.tsServer.openAll([...importingFiles]);
 
     return [...importingFiles];
   }

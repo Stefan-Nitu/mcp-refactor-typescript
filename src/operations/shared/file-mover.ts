@@ -207,12 +207,12 @@ export class FileMover {
   ): Promise<void> {
     try {
       await this.tsServer.closeFile(sourcePath);
-      await this.tsServer.openFile(destinationPath);
-
-      for (const fileEdit of edits) {
-        if (fileEdit.fileName === sourcePath) continue;
-        await this.tsServer.reloadFile(fileEdit.fileName);
-      }
+      await this.tsServer.openAll([
+        destinationPath,
+        ...edits
+          .map((fileEdit) => fileEdit.fileName)
+          .filter((fileName) => fileName !== sourcePath),
+      ]);
     } catch (error) {
       logger.debug(
         { sourcePath, destinationPath, error },

@@ -72,8 +72,8 @@ the resolved version starts with `6.`.
 
 `openFile` hands tsserver the file's content as an in-memory overlay, and that
 overlay outlives `rename()` — the project resolves the old path until tsserver is
-told otherwise. `reloadFile` cannot do the telling: it re-reads from disk, so on a
-moved file it throws `ENOENT` at the path the rename just emptied. A move has to
+told otherwise. Opening the old path again cannot do the telling: that reads the disk,
+so on a moved file it throws `ENOENT` at the path the rename just emptied. A move has to
 close the old path and open the new one instead. Nothing did before 2.2.0, which
 is both why a move reported failure after succeeding and why the second file of a
 batch was computed against a project where the first had never moved.
@@ -81,6 +81,19 @@ batch was computed against a project where the first had never moved.
 Every `move_file` test moves a leaf file — the consumer holds the relative import,
 the file being moved has none — so no test ever produced an edit inside the moved
 file, and the `ENOENT` stayed invisible to the whole suite.
+
+## tsserver rebuilds its program for every `open` of a changed file
+
+Importers were opened one by one, which costs little while their text is what tsserver
+has already read from disk. After a move it is not: each of 100 changed files made
+tsserver rebuild the program of the whole project. The time showed up in whatever request
+came next, usually `fileReferences`, so that looked slow and the opens looked free. Send
+files with `openAll`, which is one request.
+
+Profile tsserver under Node, which is what users run. Under Bun, which is what
+`process.execPath` is in a script started with `bun`, the same moves took three times as
+long. On a busy machine, count the CPU instructions of the tsserver process instead of
+seconds: they repeated within 2% while the timings varied by a factor of three.
 
 ## A preview cannot sequence, so it must reason about the batch
 

@@ -115,8 +115,8 @@ runs the server (`process.execPath`), in `projectPath`, with piped stdio. It the
   tsserver's own `message`, such as `Error processing request. No Project.`; the rest
   is its stack trace. The whole message is logged at debug level. Without a message,
   the error is `tsserver could not complete <command>`.
-- `open` and `close` are sent without waiting for a reply, because tsserver before 5.6
-  does not answer them.
+- `open`, `close` and `updateOpen` are sent without waiting for a reply, because tsserver
+  before 5.6 does not answer the first two.
 - A write error on tsserver's stdin, such as `EPIPE` as it dies, is logged at debug
   level; the exit that follows fails the pending requests.
 - The `exit` and `error` events of a tsserver that a restart has already replaced are
@@ -142,6 +142,10 @@ and complete:
   each one whose modification time or size has changed, and closes each one deleted
   from disk. Changes made outside the server, by an editor or by git, and the previous
   operation's own writes are seen. An unchanged file costs one `stat`.
+- `openAll()` sends any number of files in one `updateOpen` request. The sync, discovery
+  and `FileMover` use it, because tsserver rebuilds its program for each request that
+  changes a file: with an `open` for each, the move after one that changed 100 files of
+  1,000 took 2.4 seconds instead of 0.1.
 - `openFileWithContent()` sends tsserver text that is not on disk. `fix_all` uses it for
   the text each round of fixes leaves, and `move_to_file` for the copy it computes a
   move on and to give other projects its destination (see below). Such a file is
@@ -158,17 +162,17 @@ and complete:
   project, so discovery also asks `projectInfo` for the project's `tsconfig.json` and
   file list, scans the `tsconfig.json`'s directory for source files the project does not
   list (skipping `node_modules`, dot-directories, `dist` and `.d.ts` files, for at most
-  5 seconds) and opens those whose text contains the module's name or the symbol. The
-  text check is what keeps this fast: loading a file into tsserver costs far more than
-  reading it. An `index` file can be imported without being named, so for one every file
-  is opened. When indexing had not finished or the scan timed out, `rename`,
-  `move_to_file` and the file moves end their message with a warning.
+  5 seconds) and opens those whose text contains the module's name or the symbol. For a
+  target that no `tsconfig.json` includes, such as a test helper, it scans the directory
+  of the nearest one. The text check is what keeps this fast: loading a file into tsserver
+  costs far more than reading it. An `index` file can be imported without being named, so
+  for one every file is opened. When indexing had not finished or the scan timed out,
+  `rename`, `move_to_file` and the file moves end their message with a warning.
 - `move_to_file` opens its destination as well, when that exists. tsserver watches the
   files it does not have open and can hear of a write only after the next request, so of
   several moves in a row, one was placed by the text from before the previous one.
-- After a file move, `FileMover` closes the old path, opens the new one and reloads
-  every file it edited, so the next move in `batch_move_files` is computed against the
-  moved layout.
+- After a file move, `FileMover` closes the old path and sends the new one and every file
+  it edited, so the next move in `batch_move_files` is computed against the moved layout.
 
 Path parameters are never resolved against the server's working directory: every one
 must be absolute, and a relative path is rejected. The working directory is wherever
@@ -191,7 +195,8 @@ checkout while an agent works in a git worktree).
   | `organize_imports` | `organizeImports` |
   | `fix_all` | `semanticDiagnosticsSync`, `getCodeFixes`, `getCombinedCodeFix` |
   | `remove_unused` | `suggestionDiagnosticsSync`, `semanticDiagnosticsSync`, `getCombinedCodeFix` (`unusedIdentifier_delete` and `unusedIdentifier_deleteImports`) |
-  | `extract_*`, `infer_return_type`, `move_to_file` | `getApplicableRefactors`, `getEditsForRefactor` |
+  | `extract_*`, `infer_return_type` | `getApplicableRefactors`, `getEditsForRefactor` |
+  | `move_to_file` | `getApplicableRefactors`, `getEditsForRefactor`, `getEditsForFileRename` |
   | `rename_file`, `move_file`, `batch_move_files` | `getEditsForFileRename` |
 
 - **Formatting.** Before the extract operations, `move_to_file` and `organize_imports`,
@@ -225,6 +230,15 @@ checkout while an agent works in a git worktree).
   which is taken out of the moved code again, and turns the destructuring into a list of
   names of the same length. It also hides the name under which a CommonJS file exports the
   moved code, or TypeScript would not export it from the new file.
+- **Re-exports and dynamic imports.** TypeScript's move only updates `import` statements,
+  and `require()` at the top of a file. To see what moved, `move_to_file` compares what the
+  source exports before and after its edits. `getEditsForFileRename` then gives every path
+  that leads to the source, with what each would become, and
+  `shared/moved-export-follower.ts` reads the code around it. Where that takes only names
+  that moved, the path changes. An `export { … } from` or a `const { … } = await import()`
+  that takes others too is split in two. An `export *` gets an export of what moved next
+  to it, unless the file already exports that name, or everything from the new file. The
+  message names the lines that need both files or do not say what they take.
 - **Self-imports.** When the moved code uses an interface or a type alias that the
   destination already declares, TypeScript imports it from the destination into the
   destination, which does not compile (TS2440). `shared/self-import-guard.ts` drops an

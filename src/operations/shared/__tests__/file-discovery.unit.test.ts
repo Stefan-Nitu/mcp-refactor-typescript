@@ -6,16 +6,19 @@ describe('FileDiscovery', () => {
   let mockTsServer: TypeScriptServer;
   let fileDiscovery: FileDiscovery;
   const openFileMock = mock();
+  const openAllMock = mock();
   const sendRequestMock = mock();
   const isProjectLoadedMock = mock();
 
   beforeEach(() => {
     openFileMock.mockReset();
+    openAllMock.mockReset();
     sendRequestMock.mockReset();
     isProjectLoadedMock.mockReset();
 
     mockTsServer = {
       openFile: openFileMock,
+      openAll: openAllMock,
       sendRequest: sendRequestMock,
       isProjectLoaded: isProjectLoadedMock,
     } as unknown as TypeScriptServer;
@@ -41,8 +44,10 @@ describe('FileDiscovery', () => {
       expect(mockTsServer.sendRequest).toHaveBeenCalledWith('fileReferences', {
         file: filePath,
       });
-      expect(mockTsServer.openFile).toHaveBeenCalledWith('/test/importer1.ts');
-      expect(mockTsServer.openFile).toHaveBeenCalledWith('/test/importer2.ts');
+      expect(mockTsServer.openAll).toHaveBeenCalledWith([
+        '/test/importer1.ts',
+        '/test/importer2.ts',
+      ]);
       expect(status).toEqual({
         isFullyLoaded: true,
         didScanTimeout: false,
@@ -121,8 +126,8 @@ describe('FileDiscovery', () => {
 
       // Assert
       expect(mockTsServer.openFile).toHaveBeenCalledWith(filePath);
-      expect(mockTsServer.openFile).toHaveBeenCalledWith('/test/importer.ts');
-      expect(mockTsServer.openFile).toHaveBeenCalledTimes(2);
+      expect(mockTsServer.openFile).toHaveBeenCalledTimes(1);
+      expect(mockTsServer.openAll).toHaveBeenCalledWith(['/test/importer.ts']);
     });
   });
 

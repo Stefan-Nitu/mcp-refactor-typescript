@@ -22,10 +22,10 @@ These tools edit through TypeScript's language service, so prefer them to `mv`, 
 
 If nothing outside the file uses the code, run the operation and typecheck. Otherwise:
 
-1. **Search the repository for imports of the file.** The tools skip other packages in a monorepo. `move_to_file` also skips re-exports (`export … from`) and dynamic imports.
+1. **Search the repository for imports of the file.** The tools skip other packages in a monorepo.
 2. **If another package uses the code, load that package first.** Call `find_references` on the import in one of its files. `rename`, `rename_file`, `move_file` and `move_to_file` then update that package too. One call per package is enough.
 3. **Run the operation from the declaration.** With a clean git tree, skip `preview`.
-4. **Fix the rest by hand:** files from step 1 that are not in `filesChanged`, mock paths that go through an alias or a folder's index, the mock paths inside a file you moved to another folder, comments, docs, `package.json` and other config. Typechecking does not catch a stale mock path.
+4. **Fix the rest by hand:** lines that the message warns about, files from step 1 that are not in `filesChanged`, mock paths that go through an alias or a folder's index, the mock paths inside a file you moved to another folder, comments, docs, `package.json` and other config. Typechecking does not catch a stale mock path.
 5. **Typecheck and run the tests.** Include the files the tools skipped, which the project's own typecheck may leave out too.
 
 ## Traps

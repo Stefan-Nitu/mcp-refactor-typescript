@@ -811,6 +811,33 @@ const result = oldName();`;
   });
 
   // skills/refactoring-typescript/SKILL.md tells agents to reach other packages this way
+  it('should rename usages in the other tests when a test helper outside tsconfig.json declares the symbol', async () => {
+    // Arrange
+    const helpersPath = join(testDir, 'test', 'session.ts');
+    const usagePath = join(testDir, 'test', 'login.test.ts');
+    await mkdir(join(testDir, 'test'), { recursive: true });
+    await writeFile(helpersPath, 'export function signIn() {}\n', 'utf-8');
+    await writeFile(
+      usagePath,
+      "import { signIn } from './session.js';\nsignIn();\n",
+      'utf-8',
+    );
+
+    // Act
+    const response = await operation!.execute({
+      filePath: helpersPath,
+      line: 1,
+      text: 'signIn',
+      name: 'logIn',
+    });
+
+    // Assert
+    expect(response.success).toBe(true);
+    expect(await readFile(usagePath, 'utf-8')).toBe(
+      "import { logIn } from './session.js';\nlogIn();\n",
+    );
+  });
+
   it('should rename usages in another package after find_references on their import', async () => {
     // Arrange
     const packages = join(testDir, 'packages');

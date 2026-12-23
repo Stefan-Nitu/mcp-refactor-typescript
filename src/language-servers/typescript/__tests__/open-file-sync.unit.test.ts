@@ -73,7 +73,30 @@ describe('TypeScriptServer.syncOpenFiles', () => {
     await server.syncOpenFiles();
 
     // Assert
-    expect(sent).toEqual(['open']);
+    expect(sent).toEqual(['updateOpen']);
+  });
+
+  it('should send all files that changed or are gone in one request', async () => {
+    // Arrange - tsserver rebuilds its program for each request that changes a file
+    const paths = ['a.ts', 'b.ts', 'gone.ts'].map((name) => join(dir, name));
+    server = new TypeScriptServer();
+    await server.start(dir);
+    for (const path of paths) {
+      await writeFile(path, 'export const value = 1;\n', 'utf-8');
+      await server.openFile(path);
+    }
+    await writeFile(paths[0], 'export const value = 12;\n', 'utf-8');
+    await writeFile(paths[1], 'export const value = 12;\n', 'utf-8');
+    await rm(paths[2]);
+    const sent = recordCommands(server);
+
+    // Act
+    await server.syncOpenFiles();
+
+    // Assert
+    expect(sent).toEqual(['updateOpen']);
+    await server.syncOpenFiles();
+    expect(sent).toHaveLength(1);
   });
 
   it('should forget the files a previous tsserver process had open', async () => {

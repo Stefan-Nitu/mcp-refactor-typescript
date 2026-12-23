@@ -128,9 +128,14 @@ found`.
 `batch_move_files` succeeds when at least one file moved, and its message lists the
 files that failed (`Moved 2 file(s), 1 failed: …`). It fails only when no file moved.
 
-`rename` and the file moves add a warning to a successful message when TypeScript was
-still indexing or file discovery timed out. The result may then be incomplete, and
-running the operation again is the fix.
+`rename`, `move_to_file` and the file moves add a warning to a successful message when
+TypeScript was still indexing or file discovery timed out. The result may then be
+incomplete, and running the operation again is the fix.
+
+`move_to_file` also warns about lines that load the old file and may need the moved
+symbol from the new one, such as a dynamic import whose result is passed on. The message
+gives the path, line and code of each. Running it again does not help: they have to be
+checked by hand.
 
 ### Partial writes
 
