@@ -184,6 +184,16 @@ server. Claude Code does not load skills from servers in `claude -p`, in the Age
 or from `claude_desktop_config.json`; its documentation lists
 [the supported setups](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported).
 
+If the skill is missing, start a new session first: the first start with `npx` includes
+the download, which can take longer than Claude Code waits. After an upgrade from 3.1.0
+or earlier, it can stay missing for up to 7 days, because Claude Code remembers, for each
+project folder, that the old server didn't answer in time. To make it ask again, run this
+in that folder, then start a new session:
+
+```bash
+MCP_PROTOCOL_NEGOTIATION=auto claude mcp get mcp-refactor-typescript
+```
+
 For a client without the extension, copy
 [`skills/refactoring-typescript`](skills/refactoring-typescript) into its skills
 directory, such as `.claude/skills/`. Where the server already provides the skill, a
