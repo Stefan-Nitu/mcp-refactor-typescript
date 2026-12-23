@@ -34,7 +34,7 @@ If nothing outside the file uses the code, run the operation and typecheck. Othe
 - **`text` picks the first whole-word match on the line.** If that is the wrong one, use another line where the symbol appears.
 - **Extraction only works on text within one line.** Extract longer blocks by hand.
 - **`infer_return_type` on an arrow function** needs the parameter list as `text`, such as `(r: number)`, not the variable's name.
-- **`move_to_file` leaves helpers behind** and imports them back, so the two files import each other. Move the helpers as well.
+- **`move_to_file` leaves helpers behind** and imports them from the old file. With `includeHelpers: true` it takes along those that only the moved code uses.
 
 ## Delete dead code
 

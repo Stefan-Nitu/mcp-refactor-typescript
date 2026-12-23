@@ -250,6 +250,20 @@ Input: {
 Result: Moves parseConfig to a new file, src/parseConfig.ts
 ```
 
+**With `includeHelpers: true`**: The types, constants and functions that only the moved code uses move with it, and the message names them. One that anything else uses stays. Without it all of them stay, exported where needed, and the new file imports them from the old one
+```typescript
+Input: {
+  operation: "move_to_file",
+  filePath: "/path/to/project/src/utils.ts",
+  line: 10,
+  text: "parseConfig",
+  destinationPath: "/path/to/project/src/config.ts",
+  includeHelpers: true
+}
+
+Result: Moved symbol to /path/to/project/src/config.ts, along with Config and DEFAULTS, which nothing else uses
+```
+
 ### infer_return_type
 **What**: Add the return type TypeScript infers as an explicit annotation
 **Benefit**: Spells out object and union types too

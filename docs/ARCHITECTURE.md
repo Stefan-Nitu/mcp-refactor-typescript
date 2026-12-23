@@ -142,11 +142,12 @@ and complete:
   each one whose modification time or size has changed, and closes each one deleted
   from disk. Changes made outside the server, by an editor or by git, and the previous
   operation's own writes are seen. An unchanged file costs one `stat`.
-- `openFileWithContent()` sends tsserver text that is not on disk. `fix_all` uses it
-  for the text each round of fixes leaves, and `move_to_file` to give other projects its
-  destination (see "Moves across projects" below). Such a file is recorded as matching
-  nothing on disk, so the next sync sends the disk contents back; `fix_all` also syncs when it
-  finishes, so after a preview or a failure tsserver again holds what is on disk.
+- `openFileWithContent()` sends tsserver text that is not on disk. `fix_all` uses it for
+  the text each round of fixes leaves, and `move_to_file` for the copy it computes a
+  move on and to give other projects its destination (see below). Such a file is
+  recorded as matching nothing on disk, so the next sync sends the disk contents back;
+  `fix_all` also syncs when it finishes, so after a preview or a failure tsserver again
+  holds what is on disk.
 - `cleanup_codebase` closes each file after organizing it, so a sweep does not leave
   every file open for later syncs to `stat`.
 - Starting tsserver, including a restart, forgets every open file: the new process has
@@ -207,6 +208,16 @@ checkout while an agent works in a git worktree).
   when the destination exists, the source is first sent with an import of it. Inferred
   projects do not get the options of `tsconfig.json`. `TypeScriptServer` turns on
   `allowImportingTsExtensions` for them, or imports that end in `.ts` would become `.js`.
+- **The copy a move is computed on.** TypeScript moves one range of a file, and overlooks
+  some uses of a name. When either gets in the way, `shared/move-copy.ts` makes a copy of
+  the source for tsserver (`openFileWithContent()`). In it, all that moves is blanked out
+  in place and repeated at the end: that is one range, and everything that stays keeps its
+  position. The edit that deletes the range becomes one for each declaration in the file
+  itself.
+- **Helpers.** With `includeHelpers`, `shared/helper-finder.ts` collects the declarations
+  in the file that the symbol uses, itself or through another, and asks tsserver for the
+  `references` of each. One that anything else uses stays, and so does what only that one
+  uses. A comment that a blank line separates from a declaration stays as well.
 - **Self-imports.** When the moved code uses an interface or a type alias that the
   destination already declares, TypeScript imports it from the destination into the
   destination, which does not compile (TS2440). `shared/self-import-guard.ts` drops an

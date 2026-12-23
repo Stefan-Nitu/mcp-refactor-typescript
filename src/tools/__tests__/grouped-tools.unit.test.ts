@@ -26,6 +26,7 @@ describe('Grouped Tools Schema Validation', () => {
         // Act & Assert
         expect(shape.name.description).toContain('rename');
         expect(shape.destinationPath.description).toContain('move_to_file');
+        expect(shape.includeHelpers.description).toContain('move_to_file');
       });
 
       it('should say each path parameter takes an absolute path', () => {
@@ -325,6 +326,25 @@ describe('Grouped Tools Schema Validation', () => {
 
         // Act & Assert
         expect(() => schema.parse(input)).not.toThrow();
+      });
+
+      it('should hand includeHelpers on to the operation', () => {
+        // Arrange - the SDK drops any parameter that this shape leaves out
+        const registered = z.object(
+          toolInputShape(refactoringTool.inputSchema),
+        );
+
+        // Act
+        const parsed = registered.parse({
+          operation: 'move_to_file',
+          filePath: '/path/to/file.ts',
+          line: 1,
+          text: 'parseConfig',
+          includeHelpers: true,
+        });
+
+        // Assert
+        expect(parsed.includeHelpers).toBe(true);
       });
 
       it('should accept move_to_file without destinationPath', () => {

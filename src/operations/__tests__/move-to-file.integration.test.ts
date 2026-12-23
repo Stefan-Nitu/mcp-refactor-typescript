@@ -665,6 +665,282 @@ export function gamma() { return 'c'; }`;
     expect(targetContent).toContain('function beta');
   });
 
+  describe('includeHelpers', () => {
+    const sourcePath = join(testDir, 'src', 'utils.ts');
+    const destPath = join(testDir, 'src', 'config.ts');
+
+    /** Moves the function `text` out of a utils.ts with this content */
+    async function moveFrom(
+      source: string,
+      text: string,
+      options: Record<string, unknown> = {},
+    ) {
+      await writeFile(sourcePath, source, 'utf-8');
+      const lines = source.split('\n');
+      return operation!.execute({
+        filePath: sourcePath,
+        line: lines.findIndex((line) => line.includes(`function ${text}`)) + 1,
+        text,
+        destinationPath: destPath,
+        includeHelpers: true,
+        ...options,
+      });
+    }
+
+    it('should take along what only the moved code uses', async () => {
+      // Act - parseConfig uses DEFAULTS, and both use Config
+      const response = await moveFrom(
+        `export interface Config {
+  port: number;
+}
+
+const DEFAULTS: Config = { port: 3000 };
+
+export function parseConfig(source: string): Config {
+  return { ...DEFAULTS, ...JSON.parse(source) };
+}
+
+export const slug = 1;
+`,
+        'parseConfig',
+      );
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(response.message).toContain(
+        'along with Config and DEFAULTS, which nothing else uses',
+      );
+      expect(await readFile(sourcePath, 'utf-8')).toBe(
+        'export const slug = 1;\n',
+      );
+      expect(await readFile(destPath, 'utf-8')).toBe(
+        `export interface Config {
+  port: number;
+}
+const DEFAULTS: Config = { port: 3000 };
+
+export function parseConfig(source: string): Config {
+  return { ...DEFAULTS, ...JSON.parse(source) };
+}
+`,
+      );
+    });
+
+    it('should leave the code between the helpers where it is', async () => {
+      // Arrange
+      const source = `/** Read at startup */
+export interface Config {
+  port: number;
+}
+
+export function slugify(title: string) {
+  return title + separator;
+}
+
+const DEFAULTS: Config = { port: 3000 }; // see the docs
+
+const separator = '-';
+
+export function parseConfig(source: string): Config {
+  return { ...DEFAULTS, ...JSON.parse(source) };
+}
+
+export const last = 1;
+`;
+
+      // Act
+      const response = await moveFrom(source, 'parseConfig');
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await readFile(sourcePath, 'utf-8')).toBe(
+        `export function slugify(title: string) {
+  return title + separator;
+}
+
+const separator = '-';
+
+export const last = 1;
+`,
+      );
+      const moved = await readFile(destPath, 'utf-8');
+      expect(moved).toStartWith('/** Read at startup */\nexport interface');
+      expect(moved).toContain('{ port: 3000 }; // see the docs');
+      expect(moved).toContain('export function parseConfig');
+      expect(moved).not.toContain('separator');
+
+      // Each edit in the reply is about text that is at that line of the file
+      const { edits } = response.filesChanged.find(
+        (change) => change.path === sourcePath,
+      )!;
+      for (const { line, column, old } of edits) {
+        const from = source
+          .split('\n')
+          .slice(line - 1)
+          .join('\n');
+        expect(from.slice(column! - 1)).toStartWith(old);
+      }
+    });
+
+    it('should leave a helper that the rest of the file uses', async () => {
+      // Act - title uses join and indent; slug uses join, and join separator
+      const response = await moveFrom(
+        `const separator = '-';
+
+const indent = '  ';
+
+function join(parts: string[]) {
+  return parts.join(separator);
+}
+
+export function title(text: string) {
+  return join([indent, text]);
+}
+
+export const slug = join(['a', 'b']);
+`,
+        'title',
+      );
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(response.message).toContain('along with indent, which');
+      expect(await readFile(sourcePath, 'utf-8')).toBe(
+        `const separator = '-';
+
+export function join(parts: string[]) {
+  return parts.join(separator);
+}
+
+export const slug = join(['a', 'b']);
+`,
+      );
+      const moved = await readFile(destPath, 'utf-8');
+      expect(moved).toContain("import { join } from './utils.js';");
+      expect(moved).toContain("const indent = '  ';");
+    });
+
+    it('should leave comments that a blank line separates from a helper', async () => {
+      // Act
+      const response = await moveFrom(
+        `/* Copyright Acme */
+
+// ---- Types ----
+
+/** Read at startup */
+interface Config {
+  port: number;
+}
+
+// ---- Parsing ----
+
+/** Fails on invalid JSON */
+export function parseConfig(source: string): Config {
+  return JSON.parse(source);
+}
+`,
+        'parseConfig',
+      );
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect((await readFile(sourcePath, 'utf-8')).trimEnd()).toBe(
+        `/* Copyright Acme */
+
+// ---- Types ----
+
+// ---- Parsing ----`,
+      );
+      const moved = await readFile(destPath, 'utf-8');
+      expect(moved).toStartWith('/** Read at startup */\ninterface Config');
+      expect(moved).toContain('/** Fails on invalid JSON */\nexport function');
+      expect(moved).not.toContain('----');
+    });
+
+    it('should name a new file after the symbol, not after a helper', async () => {
+      // Act
+      const response = await moveFrom(
+        `interface Config {
+  port: number;
+}
+
+export function parseConfig(source: string): Config {
+  return JSON.parse(source);
+}
+`,
+        'parseConfig',
+        { destinationPath: undefined },
+      );
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(response.filesChanged.map((change) => change.file)).toContain(
+        'parseConfig.ts',
+      );
+    });
+
+    it('should move a type that shares the name of the symbol with it', async () => {
+      // Arrange
+      const importerPath = join(testDir, 'src', 'logger.ts');
+      await writeFile(
+        importerPath,
+        "import { Level } from './utils.js';\nexport const level: Level = Level.info;\n",
+        'utf-8',
+      );
+
+      // Act
+      const response = await moveFrom(
+        `// function Level
+export const Level = { info: 'info', error: 'error' } as const;
+
+export type Level = (typeof Level)[keyof typeof Level];
+
+export const last = 1;
+`,
+        'Level',
+        { line: 2 },
+      );
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(response.message).not.toContain('along with');
+      expect(await readFile(sourcePath, 'utf-8')).toBe(
+        'export const last = 1;\n',
+      );
+      const moved = await readFile(destPath, 'utf-8');
+      expect(moved).toContain('export const Level =');
+      expect(moved).toContain('export type Level =');
+    });
+
+    it('should take along helpers that use each other', async () => {
+      // Act
+      const response = await moveFrom(
+        `function isEven(n: number): boolean {
+  return n === 0 || isOdd(n - 1);
+}
+
+function isOdd(n: number): boolean {
+  return n !== 0 && isEven(n - 1);
+}
+
+export function parity(n: number) {
+  return isEven(n) ? 'even' : 'odd';
+}
+
+export const last = 1;
+`,
+        'parity',
+      );
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(response.message).toContain('along with isEven and isOdd, which');
+      expect(await readFile(sourcePath, 'utf-8')).toBe(
+        'export const last = 1;\n',
+      );
+    });
+  });
+
   describe('files in another project', () => {
     /** Writes files given by their path in the workspace, removed after the test */
     async function writeFiles(files: Record<string, string>): Promise<void> {
@@ -800,6 +1076,39 @@ export function parseConfig() {
       // Assert
       expect(response.success).toBe(true);
       expect(response.message).toContain('Imports might be incomplete');
+    });
+
+    it('should leave a helper that only a test outside tsconfig.json uses too', async () => {
+      // Arrange
+      await writeFiles({
+        'src/utils.ts': `export const DEFAULTS = { port: 1 };
+
+export function parseConfig() {
+  return DEFAULTS;
+}
+`,
+        'tests/startup.test.ts':
+          "import { DEFAULTS, parseConfig } from '../src/utils.js';\nparseConfig() === DEFAULTS;\n",
+      });
+
+      // Act
+      const response = await operation!.execute({
+        filePath: join(testDir, 'src/utils.ts'),
+        line: 3,
+        text: 'parseConfig',
+        destinationPath: join(testDir, 'src/config.ts'),
+        includeHelpers: true,
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(response.message).not.toContain('along with');
+      expect(await read('src/utils.ts')).toBe(
+        'export const DEFAULTS = { port: 1 };\n\n',
+      );
+      expect(await read('tests/startup.test.ts')).toBe(
+        "import { DEFAULTS } from '../src/utils.js';\nimport { parseConfig } from '../src/config.js';\nparseConfig() === DEFAULTS;\n",
+      );
     });
 
     // skills/refactoring-typescript/SKILL.md tells agents to reach other packages this way

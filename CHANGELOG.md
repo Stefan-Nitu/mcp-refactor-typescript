@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### ✨ Added
+
+- **`move_to_file` can take helpers along**: with `includeHelpers: true`, the types, constants and functions that only the moved code uses move with it, and the message names them. Without it nothing changes: they stay, exported where needed, and the new file imports them from the old one.
+
 ### 🐛 Fixed
 
 - **Moving a file corrupted dynamic imports of it**: tsserver updates `import('./util.js')` itself, and the mock path updater then edited the same text again, so unless the new name had the same length the result was `import('./mathematics.jstics.js')`, or lost its closing quote, and the call reported success. `rename_file`, `move_file`, `batch_move_files` and `refactor_module` were affected. A path tsserver already edits is now left to it.

@@ -22,6 +22,7 @@ import type { FileDiscovery } from './shared/file-discovery.js';
 import type { FileOperations } from './shared/file-operations.js';
 import type { FormatConfigurator } from './shared/format-configurator.js';
 import type { ModuleSpecifierPreference } from './shared/module-specifier-preference.js';
+import { copyForMove } from './shared/move-copy.js';
 import { detectQuoteStyle } from './shared/quote-style.js';
 import { dropSelfImports } from './shared/self-import-guard.js';
 import type { TextPositionConverter } from './shared/text-position-converter.js';
@@ -32,6 +33,7 @@ export const moveToFileSchema = z.object({
   line: z.number().int().positive('Line must be a positive integer'),
   text: z.string().min(1, 'Text cannot be empty'),
   destinationPath: z.string().optional(),
+  includeHelpers: z.boolean().optional(),
   preview: z.boolean().optional(),
 });
 
@@ -88,9 +90,16 @@ export class MoveToFileOperation {
         endLine,
         endOffset: endColumn,
       };
+      const copy = await copyForMove(
+        this.tsServer,
+        filePath,
+        lines.join('\n'),
+        { line: startLine, offset: startColumn },
+        validated.includeHelpers ?? false,
+      );
       const resolvedDestination = destinationPath
         ? this.fileOps.resolvePath(destinationPath)
-        : undefined;
+        : copy && (await this.nameNewFile(selection));
       const existingDestination =
         resolvedDestination && existsSync(resolvedDestination)
           ? resolvedDestination
@@ -166,8 +175,16 @@ Tips:
 
       await this.specifierPreference.configureForFile(filePath);
 
+      const helpersMessage = copy?.helpers.length
+        ? `, along with ${new Intl.ListFormat('en').format(copy.helpers)}, which nothing else uses`
+        : '';
+      if (copy) {
+        await this.tsServer.openFileWithContent(filePath, copy.text);
+      }
+
       const request = {
         ...selection,
+        ...copy?.range,
         refactor: moveRefactor.name,
         action: moveAction.name,
         ...(resolvedDestination
@@ -197,13 +214,13 @@ This might indicate:
       }
 
       const fileEdits = await this.addOtherProjects(
-        edits.edits,
+        copy ? copy.restore(edits.edits) : edits.edits,
         request,
         await this.fileDiscovery.otherProjectsHolding(
           filePath,
           discovery.relatedFiles,
         ),
-        lines.join('\n'),
+        copy?.text ?? lines.join('\n'),
         existingDestination,
       );
       const compilerOptions =
@@ -285,7 +302,7 @@ This might indicate:
       if (validated.preview) {
         return {
           success: true,
-          message: `Preview: Would move symbol to ${destinationPath || 'a new file'}${warningMessage}`,
+          message: `Preview: Would move symbol to ${destinationPath || 'a new file'}${helpersMessage}${warningMessage}`,
           filesChanged,
           preview: {
             filesAffected: filesChanged.length,
@@ -297,7 +314,7 @@ This might indicate:
 
       return {
         success: true,
-        message: `Moved symbol to ${destinationPath || 'new file'}${warningMessage}`,
+        message: `Moved symbol to ${destinationPath || 'new file'}${helpersMessage}${warningMessage}`,
         filesChanged,
         nextActions: ['organize_imports - Clean up imports in affected files'],
       };
@@ -317,6 +334,23 @@ Try:
         filesChanged: [],
       };
     }
+  }
+
+  /**
+   * The file TypeScript would create for the symbol alone. For a range that
+   * starts with a helper, it would take the name of the helper.
+   */
+  private async nameNewFile(
+    selection: Record<string, unknown>,
+  ): Promise<string | undefined> {
+    const suggestions = await this.tsServer
+      .sendRequest<{ newFileName: string }>(
+        'getMoveToRefactoringFileSuggestions',
+        selection,
+      )
+      // Unknown to TypeScript before 5.2
+      .catch(() => null);
+    return suggestions?.newFileName;
   }
 
   /**

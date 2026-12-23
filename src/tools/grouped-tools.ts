@@ -229,6 +229,8 @@ vs Edit: under the folder of tsconfig.json, rename updates every reference (impo
 
 Not updated: other packages in a monorepo and, by move_to_file, re-exports (export … from) and dynamic imports of the symbol. Search for those afterwards.
 
+Left behind by move_to_file unless you pass includeHelpers: true: the types, constants and functions that only the moved code uses.
+
 Use when: Renaming, extracting, or moving symbols between files, or adding return types. Always use this.`,
   annotations: {
     readOnlyHint: false,
@@ -274,6 +276,12 @@ Use when: Renaming, extracting, or moving symbols between files, or adding retur
         .optional()
         .describe(
           'Required for move_to_file: absolute path of the file to move the symbol into. Created if it does not exist; omit to move into a new file named after the symbol.',
+        ),
+      includeHelpers: z
+        .boolean()
+        .optional()
+        .describe(
+          'For move_to_file: also move the types, constants and functions in the file that only the moved code uses. Without it they stay, exported where needed, and the new file imports them from the old one.',
         ),
       preview: z
         .boolean()

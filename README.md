@@ -155,7 +155,7 @@ edits files also takes `preview`. `?` marks an optional parameter.
 | `extract_function` | `filePath`, `line`, `text`, `name`? | Extracts `text` into a function, at module scope when TypeScript offers it. |
 | `extract_constant` | `filePath`, `line`, `text`, `name`? | Extracts `text` into a `const` in the enclosing scope. |
 | `extract_variable` | `filePath`, `line`, `text`, `name`? | Same edit as `extract_constant`: a `const` in the enclosing scope. |
-| `move_to_file` | `filePath`, `line`, `text`, `destinationPath`? | Moves a top-level declaration to `destinationPath`, or to a new file named after it, and updates imports. |
+| `move_to_file` | `filePath`, `line`, `text`, `destinationPath`?, `includeHelpers`? | Moves a top-level declaration to `destinationPath`, or to a new file named after it, and updates imports. With `includeHelpers: true` it takes along the types, constants and functions that only that declaration uses. |
 | `infer_return_type` | `filePath`, `line`, `text` | Adds an explicit return type to a function. |
 | `find_references` | `filePath`, `line`, `text` | Lists every reference to a symbol, grouped by file. Changes nothing. |
 | `refactor_module` | `sourcePath`, `destinationPath` | `move_file`, then `organize_imports` and `fix_all` on the files the move touched, including the module at its new location. |
