@@ -306,11 +306,11 @@ Use when: Renaming, extracting, or moving symbols between files, or adding retur
 export const workspaceTool: GroupedTool = {
   name: 'workspace',
   title: 'Workspace',
-  description: `Find references (type-aware) | Cleanup | Move+organize+fix | Restart tsserver.
+  description: `Find references (type-aware) | Find or delete dead code | Move+organize+fix | Restart tsserver.
 
 vs grep: Follows a symbol that a re-export renames, and skips comments, strings and other symbols with the same name. Does not search other packages in a monorepo. ⚠️ Can DELETE.
 
-Use when: Before renaming/refactoring. Use find_references first to see impact.`,
+Use when: Before renaming/refactoring. Use find_references first to see impact. To find the dead code of a project, do not read its files first: start with cleanup_codebase, deleteUnusedFiles and preview: true. It follows every import, also those of tests and scripts, lists the unused exports and files, and changes nothing.`,
   annotations: {
     readOnlyHint: false,
     destructiveHint: true, // cleanup_codebase can delete files
@@ -366,13 +366,13 @@ Use when: Before renaming/refactoring. Use find_references first to see impact.`
         .boolean()
         .optional()
         .describe(
-          'cleanup_codebase only: DELETES files it judges unreachable. Requires entrypoints, which decide what counts as reachable, and directory set to the project root - the directory containing tsconfig.json.',
+          'cleanup_codebase only: DELETES files it judges unreachable. Requires entrypoints, which decide what counts as reachable, and directory set to the project root - the directory containing tsconfig.json. With preview: true it only lists them, and the unused exports.',
         ),
       entrypoints: z
         .array(z.string())
         .optional()
         .describe(
-          'Required by cleanup_codebase when deleteUnusedFiles is true: regex patterns for the files reachability is traced from, e.g. ["src/main\\\\.ts$"].',
+          'Required by cleanup_codebase when deleteUnusedFiles is true, except in a preview, which without it starts from main, index, app and server files. Regex patterns for the files reachability is traced from, e.g. ["src/main\\\\.ts$"]. Tests, and files that tsconfig.json leaves out, count without a pattern.',
         ),
       preview: z
         .boolean()
@@ -399,7 +399,7 @@ Use when: Before renaming/refactoring. Use find_references first to see impact.`
       }
       if (data.operation === OperationName.CLEANUP_CODEBASE) {
         if (!data.directory) return missing('directory');
-        if (data.deleteUnusedFiles && !data.entrypoints)
+        if (data.deleteUnusedFiles && !data.preview && !data.entrypoints)
           return ctx.addIssue({
             code: 'custom',
             message: `entrypoints is required when deleteUnusedFiles: true to prevent accidental deletion. Specify your app's entry points like ["src/main\\\\.ts$"] or use defaults at your own risk.`,

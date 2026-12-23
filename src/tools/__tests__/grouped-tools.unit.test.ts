@@ -937,6 +937,19 @@ describe('Grouped Tools Schema Validation', () => {
         );
       });
 
+      it('should accept a preview of unused files without entrypoints', () => {
+        // Arrange
+        const input = {
+          operation: 'cleanup_codebase',
+          directory: '/path/to/src',
+          deleteUnusedFiles: true,
+          preview: true,
+        };
+
+        // Act & Assert
+        expect(() => schema.parse(input)).not.toThrow();
+      });
+
       it('should reject a relative directory', () => {
         // Arrange
         const input = {

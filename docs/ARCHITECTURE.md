@@ -301,18 +301,21 @@ checkout while an agent works in a git worktree).
 - **tsr.** With `deleteUnusedFiles: true`, `cleanup_codebase` first runs the `tsr` CLI
   this package depends on, with `process.execPath` through `execFile` (no shell), in
   `directory`, with a 60 second timeout. The entrypoints are joined with `|` and passed
-  after `--`, so none is read as an option, and `NO_COLOR` is set so tsr's output
-  carries no escape codes. `directory` must be the project root, the directory that
-  holds the `tsconfig.json` tsr reads; without that file tsr uses default compiler
-  options and can delete files that are in use. Before tsr runs, each entrypoint must
-  compile as a regular expression, and the joined pattern must match a source file
-  other than a `.d.ts` among the root files `tsconfig.json` defines, listed as tsr
-  lists them: through `ts.parseJsonConfigFileContent`, from the real path of
-  `directory`. tsr also counts every `.d.ts` file as an entrypoint, so patterns that
-  matched nothing else would leave it tracing reachability from those files alone.
-  A preview succeeds when tsr exits 0 (nothing to
-  remove) or exits 1 after printing its `✖` summary; every other outcome, and any
-  failure of a real run, is reported as a failure. A real run that fails part-way is
+  after `--`, so none is read as an option, and `NO_COLOR` is set so tsr's output carries
+  no escape codes. tsr looks only at the files `tsconfig.json` includes, so what just a
+  test or a script outside it uses would count as unused. It gets a temporary config that
+  extends `tsconfig.json` and lists the other source files under `directory` too, and
+  each of those is an entrypoint, which tsr never changes. Tests always are one.
+  `directory` must be the project root, the directory that holds the `tsconfig.json` tsr
+  reads; without that file tsr uses default compiler options and can delete files that
+  are in use. Before tsr runs, each entrypoint must compile as a regular expression, and
+  the joined pattern must match a source file other than a `.d.ts` among the root files
+  `tsconfig.json` defines, listed as tsr lists them: through
+  `ts.parseJsonConfigFileContent`, from the real path of `directory`. tsr also counts
+  every `.d.ts` file as an entrypoint, so patterns that matched nothing else would leave
+  it tracing reachability from those files alone. A preview succeeds when tsr exits 0
+  (nothing to remove) or exits 1 after printing its `✖` summary; every other outcome, and
+  any failure of a real run, is reported as a failure. A real run that fails part-way is
   not rolled back.
 
 ## Operations catalog resource

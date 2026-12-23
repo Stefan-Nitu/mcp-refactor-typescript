@@ -3,9 +3,10 @@
  */
 
 import { execFile } from 'node:child_process';
-import { readdir, realpath } from 'node:fs/promises';
+import { mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { dirname, extname, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import type {
@@ -45,20 +46,79 @@ function resolveTsrCli(): string {
   return join(dirname(createRequire(import.meta.url).resolve('tsr')), 'cli.js');
 }
 
-function runTsr(flags: string[], entrypoints: string, cwd: string) {
-  return execFileAsync(
-    process.execPath,
-    // Behind `--` the pattern is never read as an option, as `--write=…` was
-    [resolveTsrCli(), ...flags, '--', entrypoints],
-    {
-      cwd,
-      // tsr colours its output under CI or FORCE_COLOR, and the escape codes
-      // would hide its summary line and end up in the messages quoting it
-      env: { ...process.env, NO_COLOR: '1' },
-      maxBuffer: 10 * 1024 * 1024,
-      timeout: 60000,
-    },
+/**
+ * The root files tsconfig.json defines, listed as tsr lists them: not the files
+ * they import, read through ts.sys from the directory tsr runs in - the real
+ * one, which spells every name the way tsr matches it. The TypeScript tsr
+ * imports is this package's own, so the config is read by the same parser,
+ * loaded only once a cleanup is set to delete files
+ */
+async function filesOfProject(
+  directory: string,
+): Promise<{ root: string; files: string[] }> {
+  const ts = await loadCompiler();
+  const root = await realpath(directory);
+  const { config } = ts.readConfigFile(
+    join(root, 'tsconfig.json'),
+    ts.sys.readFile,
   );
+  const { fileNames } = ts.parseJsonConfigFileContent(config, ts.sys, root);
+  return { root, files: fileNames };
+}
+
+/**
+ * tsr looks only at the files tsconfig.json includes, so what just a test or a
+ * script outside it uses would count as unused. It gets a config of its own
+ * that lists those too, each as an entrypoint, which tsr never changes.
+ */
+async function runTsr(
+  flags: string[],
+  entrypoints: string,
+  directory: string,
+  sources: string[],
+) {
+  const { root, files } = await filesOfProject(directory);
+  const included = new Set(files);
+  const outside = sources
+    .map((file) => join(root, relative(directory, file)).split(sep).join('/'))
+    .filter((file) => !included.has(file));
+  const folder = await mkdtemp(join(tmpdir(), 'cleanup-codebase-'));
+
+  try {
+    const project = join(folder, 'tsconfig.json');
+    await writeFile(
+      project,
+      JSON.stringify({
+        extends: join(root, 'tsconfig.json'),
+        files: [...files, ...outside],
+      }),
+    );
+    return await execFileAsync(
+      process.execPath,
+      [
+        resolveTsrCli(),
+        ...flags,
+        '--project',
+        project,
+        // Behind it a pattern is never read as an option, as `--write=…` was
+        '--',
+        entrypoints,
+        ...outside.map(
+          (file) => `^${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+        ),
+      ],
+      {
+        cwd: directory,
+        // tsr colours its output under CI or FORCE_COLOR, and the escape codes
+        // would hide its summary line and end up in the messages quoting it
+        env: { ...process.env, NO_COLOR: '1' },
+        maxBuffer: 10 * 1024 * 1024,
+        timeout: 60000,
+      },
+    );
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -87,25 +147,9 @@ Try:
     }
   }
 
-  // Listed as tsr lists them: the root files tsconfig.json defines, not the
-  // files they import, read through ts.sys from the directory tsr runs in -
-  // the real one, which spells every name the way tsr matches it. The
-  // TypeScript tsr imports is this package's own, so the config is read by the
-  // same parser, loaded only once a cleanup is set to delete files
-  const ts = await loadCompiler();
-  const projectRoot = await realpath(directory);
-  const { config } = ts.readConfigFile(
-    join(projectRoot, 'tsconfig.json'),
-    ts.sys.readFile,
-  );
-  const { fileNames } = ts.parseJsonConfigFileContent(
-    config,
-    ts.sys,
-    projectRoot,
-  );
-
+  const { files } = await filesOfProject(directory);
   const entrypoint = new RegExp(joined);
-  const matched = fileNames.some(
+  const matched = files.some(
     (file) =>
       SOURCE_EXTENSIONS.has(extname(file)) &&
       !DECLARATION_FILE.test(file) &&
@@ -124,6 +168,23 @@ Try:
   2. Check tsconfig.json includes the files they should match`,
     filesChanged: [],
   };
+}
+
+/** What tsr prints, but for the path of the temporary config in its first line */
+function reportLines(stdout: string): string[] {
+  return stdout
+    .trim()
+    .split('\n')
+    .filter((line) => line.trim() && !line.startsWith('tsconfig '));
+}
+
+/** The last line stays, as it has the total */
+function shorten(lines: string[]): string {
+  const cut = lines.length - 21;
+  if (cut <= 0) return lines.join('\n');
+  return [...lines.slice(0, 20), `... and ${cut} more`, lines.at(-1)].join(
+    '\n',
+  );
 }
 
 /** What execFile rejects with when tsr exits non-zero or cannot start */
@@ -186,7 +247,8 @@ export class CleanupCodebaseOperation {
       const guardResult = await this.tsServerGuard.ensureReady();
       if (guardResult) return guardResult;
 
-      const tsFiles = await this.findTypeScriptFiles(directory);
+      const sources = await this.findSourceFiles(directory);
+      const tsFiles = sources.filter((file) => /\.tsx?$/.test(file));
 
       if (tsFiles.length === 0) {
         return {
@@ -228,14 +290,16 @@ Try:
         'main\\.tsx?$|index\\.tsx?$|app\\.tsx?$|server\\.tsx?$';
       const testFilePatterns =
         '.*\\.test\\.tsx?$|.*\\.spec\\.tsx?$|.*/__tests__/.*\\.tsx?$';
-      const entrypoints =
-        validated.entrypoints?.join('|') ||
-        `${defaultEntrypoints}|${testFilePatterns}`;
+      const named = validated.entrypoints?.join('|');
+      // Nothing imports a test, so it is one wherever it is
+      const entrypoints = `${named || defaultEntrypoints}|${testFilePatterns}`;
 
       if (validated.deleteUnusedFiles) {
         const entrypointFailure = await checkEntrypoints(
           validated.entrypoints ?? [],
-          entrypoints,
+          // Without the tests: they would let through patterns with a typo, and
+          // all that no test uses would be deleted
+          named || entrypoints,
           directory,
         );
         if (entrypointFailure) return entrypointFailure;
@@ -245,7 +309,7 @@ Try:
         if (validated.deleteUnusedFiles) {
           try {
             // A check exits 0 only when it finds nothing to remove
-            await runTsr(['--recursive'], entrypoints, directory);
+            await runTsr(['--recursive'], entrypoints, directory, sources);
 
             return {
               success: true,
@@ -263,19 +327,17 @@ Try:
             // A check that finds code to remove exits 1 as well, but only it
             // ends by printing a ✖ summary of what it found
             if (execError.code === 1 && /^✖ /m.test(execError.stdout ?? '')) {
-              const lines = (execError.stdout ?? '')
-                .trim()
-                .split('\n')
-                .filter((l) => l.trim().length > 0);
+              const lines = reportLines(execError.stdout ?? '');
 
               let previewMessage = `Preview: Would cleanup ${tsFiles.length} TypeScript file(s)\n\n`;
 
-              previewMessage += `TSR would make changes:\n${lines.slice(0, 20).join('\n')}`;
-              if (lines.length > 20) {
-                previewMessage += `\n... and ${lines.length - 20} more changes`;
-              }
+              previewMessage += `TSR would make changes:\n${shorten(lines)}`;
               previewMessage +=
-                '\n\nWill also organize imports in affected files';
+                '\n\nAn export that its own file still uses only loses the export keyword.\nWill also organize imports in affected files';
+              if (!named) {
+                previewMessage +=
+                  '\n\nTraced from the main, index, app and server files. If the project starts anywhere else, pass that as entrypoints.';
+              }
 
               return {
                 success: true,
@@ -311,8 +373,17 @@ Try:
       // Only run tsr if deleteUnusedFiles is true
       if (validated.deleteUnusedFiles) {
         try {
-          await runTsr(['--write', '--recursive'], entrypoints, directory);
-          steps.push('Removed unused exports and files (tsr)');
+          const { stdout } = await runTsr(
+            ['--write', '--recursive'],
+            entrypoints,
+            directory,
+            sources,
+          );
+          steps.push(
+            stdout.includes('all good!')
+              ? 'Found no unused exports or files'
+              : `Removed unused exports and files (tsr):\n${shorten(reportLines(stdout))}`,
+          );
         } catch (error: unknown) {
           const execError = error as TsrError;
 
@@ -392,7 +463,7 @@ Try:
     }
   }
 
-  private async findTypeScriptFiles(dir: string): Promise<string[]> {
+  private async findSourceFiles(dir: string): Promise<string[]> {
     const files: string[] = [];
 
     async function scan(directory: string): Promise<void> {
@@ -411,8 +482,7 @@ Try:
           }
           await scan(fullPath);
         } else if (entry.isFile()) {
-          const ext = extname(entry.name);
-          if (ext === '.ts' || ext === '.tsx') {
+          if (SOURCE_EXTENSIONS.has(extname(entry.name))) {
             files.push(fullPath);
           }
         }

@@ -355,11 +355,15 @@ Performs:
 
 **Entry Points**: Files your app starts from
 - **Ignored in safe mode** (tsr does not run)
-- **REQUIRED when `deleteUnusedFiles: true`**
+- **REQUIRED when `deleteUnusedFiles: true`**, except in a preview, which without them
+  starts from the `main`, `index`, `app` and `server` files
 - Regex patterns matched against each file's absolute path (the real path, when the project is reached through a symlink): `["src/main\\.ts$", "scripts/.*\\.ts$"]`
 - tsr follows imports from entry points to find used code
 - Anything not reachable = unused, and its file is deleted
-- Nothing imports a test file, so add a pattern for your tests (`".*\\.test\\.ts$"`) or they are deleted
+- Tests (`*.test.ts`, `*.spec.ts` and everything in `__tests__`) count without a pattern
+- So do the source files under `directory` that `tsconfig.json` leaves out, such as scripts.
+  They are not changed, and what they use stays. Those in `node_modules`, `dist` and
+  dot-directories are not looked at
 - Checked before tsr runs: each pattern must be a valid regex, and together they must match
   a source file other than a `.d.ts` among the files `tsconfig.json` includes. tsr counts
   every `.d.ts` file as an entry point too, so patterns that matched nothing else would
@@ -384,12 +388,12 @@ Input: {
   operation: "cleanup_codebase",
   directory: "/path/to/project",  // the project root, where tsconfig.json is
   deleteUnusedFiles: true,
-  entrypoints: ["src/main\\.ts$", "src/cli\\.ts$", ".*\\.test\\.ts$"],  // REQUIRED with deleteUnusedFiles
+  entrypoints: ["src/main\\.ts$", "src/cli\\.ts$"],  // REQUIRED with deleteUnusedFiles
   preview: true  // See what would be deleted
 }
 
 Result:
-- Removes unused exports (via tsr)
+- Removes unused exports (via tsr). One that its own file still uses only loses `export`
 - Deletes files not reachable from the entry points
 - Organizes imports in remaining files
 ```

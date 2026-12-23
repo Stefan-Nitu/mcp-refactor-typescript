@@ -17,7 +17,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { TypeScriptServer } from '../../language-servers/typescript/tsserver-client.js';
 import type { CleanupCodebaseOperation } from '../cleanup-codebase.js';
 import { createCleanupCodebaseOperation } from '../shared/operation-factory.js';
@@ -723,7 +723,13 @@ describe('cleanupCodebase unchecked entrypoints', () => {
     operation = createCleanupCodebaseOperation(testServer);
   });
 
-  afterEach(() => cleanupTestCase(testServer));
+  afterEach(async () => {
+    await cleanupTestCase(testServer);
+    // Only src/ is emptied before each test
+    for (const folder of ['tests', 'scripts']) {
+      await rm(join(projectRoot, folder), { recursive: true, force: true });
+    }
+  });
 
   /** Traced from main.ts, orphan.ts and the export `unused` are removable */
   async function writeSources(dir = srcDir): Promise<void> {
@@ -859,6 +865,146 @@ describe('cleanupCodebase unchecked entrypoints', () => {
     expect(await readFile(join(srcDir, 'main.ts'), 'utf-8')).toBe(mainSource);
     expect(await readFile(join(srcDir, 'util.ts'), 'utf-8')).toBe(utilSource);
     expect(response.success).toBe(false);
+  });
+
+  it('should keep what tests and scripts outside tsconfig.json use', async () => {
+    // Arrange - tsconfig.json includes src alone. A test uses the export
+    // unused, and a script orphan.ts; no entrypoint matches either of them
+    await writeSources();
+    await writeFile(join(srcDir, 'dead.ts'), 'export const dead = 4;\n');
+    const testFile = join(projectRoot, 'tests', 'util.test.ts');
+    const script = join(projectRoot, 'scripts', 'report.mjs');
+    const uses = new Map([
+      [testFile, `import { unused } from '../src/util.js';\nunused;\n`],
+      [script, `import { nobodyImportsMe } from '../src/orphan.js';\n`],
+    ]);
+    for (const [path, source] of uses) {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, source, 'utf-8');
+    }
+    const options = {
+      directory: projectRoot,
+      deleteUnusedFiles: true,
+      entrypoints: ['src/main\\.ts$'],
+    };
+
+    // Act
+    const preview = await operation!.execute({ ...options, preview: true });
+    const response = await operation!.execute(options);
+
+    // Assert
+    expect(preview.message).toContain('src/dead.ts');
+    expect(preview.message).toContain('delete 1 file');
+    expect(preview.message).not.toMatch(/orphan|unused'|tsconfig/);
+    expect(response.success).toBe(true);
+    expect(existsSync(join(srcDir, 'dead.ts'))).toBe(false);
+    expect(existsSync(join(srcDir, 'orphan.ts'))).toBe(true);
+    expect(await readFile(join(srcDir, 'util.ts'), 'utf-8')).toBe(utilSource);
+    expect(await readFile(testFile, 'utf-8')).toBe(uses.get(testFile)!);
+    expect(await readFile(script, 'utf-8')).toBe(uses.get(script)!);
+  });
+
+  it('should say what a real run removed', async () => {
+    // Arrange
+    await writeSources();
+    const options = {
+      directory: projectRoot,
+      deleteUnusedFiles: true,
+      entrypoints: ['src/main\\.ts$'],
+    };
+
+    // Act
+    const response = await operation!.execute(options);
+    const again = await operation!.execute(options);
+
+    // Assert
+    expect(response.message).toMatch(/export src\/util\.ts\S* +'unused'/);
+    expect(response.message).toMatch(/file +src\/orphan\.ts/);
+    expect(response.message).toContain('deleted 1 file, removed 1 export');
+    expect(response.message).not.toContain('tsconfig');
+    expect(again.message).toContain('Found no unused exports or files');
+  });
+
+  it('should give the total when it shortens the list', async () => {
+    // Arrange - with orphan.ts and the export of util.ts, 26 in all
+    await writeSources();
+    for (let i = 1; i <= 24; i++) {
+      await writeFile(join(srcDir, `dead${i}.ts`), `export const x = ${i};\n`);
+    }
+
+    // Act
+    const response = await operation!.execute({
+      directory: projectRoot,
+      deleteUnusedFiles: true,
+      entrypoints: ['src/main\\.ts$'],
+      preview: true,
+    });
+
+    // Assert
+    expect(response.message).toMatch(
+      /\n\.\.\. and 7 more\n✖ delete 25 files, remove 1 export\n/,
+    );
+  });
+
+  it('should say where a preview without entrypoints starts', async () => {
+    // Arrange
+    await writeSources();
+    const options = { directory: projectRoot, deleteUnusedFiles: true };
+
+    // Act
+    const response = await operation!.execute({ ...options, preview: true });
+    const named = await operation!.execute({
+      ...options,
+      entrypoints: ['src/main\\.ts$'],
+      preview: true,
+    });
+
+    // Assert
+    expect(response.message).toContain('src/orphan.ts');
+    expect(response.message).toContain('main, index, app and server files');
+    expect(named.message).not.toContain('app and server files');
+  });
+
+  it('should keep a test that no entrypoint matches, and what it uses', async () => {
+    // Arrange - tsconfig.json includes this test, and nothing imports it
+    await writeSources();
+    const testFile = join(srcDir, 'util.test.ts');
+    await writeFile(
+      testFile,
+      `import { unused } from './util.js';\nunused;\n`,
+      'utf-8',
+    );
+
+    // Act
+    const response = await operation!.execute({
+      directory: projectRoot,
+      deleteUnusedFiles: true,
+      entrypoints: ['src/main\\.ts$'],
+    });
+
+    // Assert
+    expect(response.success).toBe(true);
+    expect(existsSync(testFile)).toBe(true);
+    expect(await readFile(join(srcDir, 'util.ts'), 'utf-8')).toBe(utilSource);
+    expect(existsSync(join(srcDir, 'orphan.ts'))).toBe(false);
+  });
+
+  it('should refuse entrypoints that match no file when the project has a test, deleting nothing', async () => {
+    // Arrange - traced from the test alone, main.ts would be unused
+    await writeSources();
+    await writeFile(join(srcDir, 'util.test.ts'), `console.error(1);\n`);
+
+    // Act
+    const response = await operation!.execute({
+      directory: projectRoot,
+      deleteUnusedFiles: true,
+      entrypoints: ['src/index\\.ts$'],
+    });
+
+    // Assert
+    expect(response.success).toBe(false);
+    expect(response.message).toContain('match no source file');
+    expect(existsSync(join(srcDir, 'main.ts'))).toBe(true);
   });
 
   // Where tmpdir() is already a real path, as on Linux, there is no second

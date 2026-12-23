@@ -42,4 +42,4 @@ If nothing outside the file uses the code, run the operation and typecheck. Othe
 
 1. List as `entrypoints` everything that is started rather than imported: the main file, `package.json` scripts, config files, framework routes, and files loaded by glob or a computed `import()`.
 2. Run it with `preview: true`. Each `file` line is a file it would delete, each `export` line an export.
-3. Search the repository for each one before deleting. Code used only by tests, scripts or packages outside this `tsconfig.json` is listed although it is still needed: add it to `entrypoints`.
+3. Search the repository for each one before deleting. Tests, and scripts that `tsconfig.json` leaves out, count as users. Code used only from outside the directory, such as by another package, is listed although it is still needed: add it to `entrypoints`.

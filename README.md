@@ -381,7 +381,7 @@ same name, the first moves and the second fails.
     "operation": "cleanup_codebase",
     "directory": "/path/to/project",
     "deleteUnusedFiles": true,
-    "entrypoints": ["src/main\\.ts$", "src/cli\\.ts$", ".*\\.test\\.ts$"],
+    "entrypoints": ["src/main\\.ts$", "src/cli\\.ts$"],
     "preview": true
   }
 }
@@ -391,10 +391,12 @@ same name, the first moves and the second fails.
   that contains the `tsconfig.json` tsr reads. The server refuses any other directory,
   because without that `tsconfig.json` tsr falls back to default compiler options and
   can judge files that are in use unreachable, then delete them.
-- `entrypoints` is required with `deleteUnusedFiles: true`. Each entry is a regular
-  expression matched against each file's absolute path (its real path, when the project
-  is reached through a symlink); a file not reachable through imports from a matching
-  file is deleted. Nothing imports a test file, so list your test files too.
+- `entrypoints` is required with `deleteUnusedFiles: true`, except in a preview, which
+  without it starts from the `main`, `index`, `app` and `server` files. Each entry is a
+  regular expression matched against each file's absolute path (its real path, when the
+  project is reached through a symlink); a file not reachable through imports from a
+  matching file is deleted. Tests, and source files under `directory` that `tsconfig.json`
+  leaves out, such as scripts, count without a pattern.
 - The server checks `entrypoints` before tsr runs: each must be a valid regular
   expression, and together they must match a source file other than a `.d.ts` among the
   files `tsconfig.json` includes. tsr also counts every `.d.ts` file as an entrypoint,

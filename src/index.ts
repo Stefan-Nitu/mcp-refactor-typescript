@@ -62,8 +62,8 @@ function createServer(skills: SkillCatalog): McpServer {
 - rename or move a .ts/.tsx/.js/.jsx file: file_operations
 - rename a symbol, extract a function, constant or variable, move a declaration to another file, or add return types: refactoring
 - organize imports, fix TypeScript errors or remove unused code: code_quality
-- list every reference to a symbol before changing it: workspace (find_references)
-Every path must be absolute. Pass preview: true to see the edits without applying them. workspace's cleanup_codebase with deleteUnusedFiles: true deletes files.
+- list every reference to a symbol before changing it, or the dead code of a project: workspace (find_references, cleanup_codebase)
+Every path must be absolute. The answer lists every edit it made. preview: true makes none, which is worth an extra call only before workspace's cleanup_codebase with deleteUnusedFiles: true, as that deletes files.
 Every operation, with examples: the operations://catalog resource.`,
     },
   );
