@@ -62,6 +62,56 @@ describe('lineEdits', () => {
   });
 });
 
+describe('lineEdits in a very large file', () => {
+  it('should be quick with changes at both ends', () => {
+    // Arrange - all lines against all lines would be 400 million comparisons
+    const lines = Array.from(
+      { length: 20_000 },
+      (_, index) => `export const n${index} = ${index % 7};\n`,
+    );
+    // The first of two equal lines stays, so the file is not split there
+    const [head, middle, rest] = [
+      lines.slice(0, 9_900),
+      lines.slice(9_900, 10_000),
+      lines.slice(10_000),
+    ].map((part) => part.join(''));
+    const start = performance.now();
+
+    // Act
+    const edits = lineEdits(
+      `first\n${head}same\n${middle}same\n${rest}last\n`,
+      `${head}same\n${middle}${rest}`,
+    );
+
+    // Assert
+    expect(edits).toEqual([
+      { line: 20_004, column: 1, old: 'last\n', new: '' },
+      { line: 10_003, column: 1, old: 'same\n', new: '' },
+      { line: 1, column: 1, old: 'first\n', new: '' },
+    ]);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it('should lead to the new text when many lines are the same', () => {
+    // Arrange - every 50th function goes, and the ones after it change
+    const functions = Array.from({ length: 3000 }, (_, index) => [
+      `export function f${index}() {\n  return 1;\n}\n\n`,
+      index % 50 === 0
+        ? ''
+        : `${index % 50 === 1 ? '' : 'export '}function f${index}() {\n  return 1;\n}\n\n`,
+    ]);
+    const before = functions.map(([old]) => old).join('');
+    const after = functions.map(([, now]) => now).join('');
+
+    // Act
+    const edits = lineEdits(before, after);
+
+    // Assert
+    expect(apply(before, edits)).toBe(after);
+    expect(edits.length).toBeLessThanOrEqual(120);
+  });
+});
+
 describe('closeGaps', () => {
   it.each([
     ['between code', 'a\n\nX\n\nb\n', 'a\n\nb\n'],

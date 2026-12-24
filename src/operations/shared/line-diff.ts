@@ -6,13 +6,18 @@ type Edits = RefactorResult['filesChanged'][number]['edits'];
 const linesOf = (text: string): string[] =>
   text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 
+/** More lines against lines than this take too long, and too much memory */
+const MAX_PAIRS = 4_000_000;
+
 /**
  * The edits that turn `before` into `after`, for a change of which only the
  * result is known. They come last one first, like the edits of tsserver.
  */
 export function lineEdits(before: string, after: string): Edits {
-  const old = linesOf(before);
-  const now = linesOf(after);
+  return editsBetween(linesOf(before), linesOf(after), 1);
+}
+
+function editsBetween(old: string[], now: string[], firstLine: number): Edits {
   let start = 0;
   while (start < old.length && old[start] === now[start]) start++;
   let tail = 0;
@@ -24,6 +29,17 @@ export function lineEdits(before: string, after: string): Edits {
   }
   const a = old.slice(start, old.length - tail);
   const b = now.slice(start, now.length - tail);
+  const line = firstLine + start;
+
+  if (a.length * b.length > MAX_PAIRS) {
+    const split = commonLine(a, b);
+    if (!split) return [{ line, column: 1, old: a.join(''), new: b.join('') }];
+    const [i, j] = split;
+    return [
+      ...editsBetween(a.slice(i), b.slice(j), line + i),
+      ...editsBetween(a.slice(0, i), b.slice(0, j), line),
+    ];
+  }
 
   // How many lines a and b have in common from i and j on
   const common = Array.from(
@@ -61,13 +77,33 @@ export function lineEdits(before: string, after: string): Edits {
       }
     }
     edits.unshift({
-      line: start + fromOld + 1,
+      line: line + fromOld,
       column: 1,
       old: a.slice(fromOld, i).join(''),
       new: b.slice(fromNew, j).join(''),
     });
   }
   return edits;
+}
+
+/** Where both have a line that is in each only once, near the middle of a */
+function commonLine(a: string[], b: string[]): [number, number] | undefined {
+  const placesOf = (lines: string[]) => {
+    const places = new Map<string, number>();
+    lines.forEach((line, index) => {
+      places.set(line, places.has(line) ? -1 : index);
+    });
+    return places;
+  };
+  const inB = placesOf(b);
+  const fromMiddle = (index: number) => Math.abs(index - a.length / 2);
+  let found: [number, number] | undefined;
+  for (const [line, i] of placesOf(a)) {
+    const j = inB.get(line) ?? -1;
+    if (i < 0 || j < 0) continue;
+    if (!found || fromMiddle(i) < fromMiddle(found[0])) found = [i, j];
+  }
+  return found;
 }
 
 /**
