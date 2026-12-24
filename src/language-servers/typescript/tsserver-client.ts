@@ -54,6 +54,16 @@ interface SentFile {
   size: number;
 }
 
+async function readFromDisk(
+  filePath: string,
+): Promise<{ fileContent: string; sent: SentFile }> {
+  // Taken before the read, so a write landing between the two leaves the
+  // recorded mtime behind the file and the next sync sends it again
+  const { mtimeMs, size } = await stat(filePath);
+  const fileContent = await readFile(filePath, 'utf8');
+  return { fileContent, sent: { mtimeMs, size } };
+}
+
 /** A crashing tsserver prints a full stack trace; the Error line carries the cause */
 function summarizeStderr(stderr: string): string {
   const lines = stderr
@@ -80,6 +90,7 @@ export class TypeScriptServer {
   // tsserver takes an open file's content from the client and stops reading
   // it from disk, so every later write has to be sent again - see syncOpenFiles
   private openFiles = new Map<string, SentFile>();
+  private inferredOptions = '';
 
   constructor(
     private readonly resolveTsserver: (
@@ -169,6 +180,9 @@ export class TypeScriptServer {
         allowTextChangesInNewFiles: true,
       },
     });
+
+    this.inferredOptions = '';
+    this.configureInferredProjects({});
 
     this.running = true;
 
@@ -312,6 +326,28 @@ export class TypeScriptServer {
     });
   }
 
+  /**
+   * Sets the compiler options for the files that tsconfig.json leaves out, such
+   * as tests. tsserver opens them in a project of their own, which it calls
+   * inferred, and which knows no path alias. Without allowImportingTsExtensions
+   * it would give them imports ending in .js where theirs end in .ts; the other
+   * two are its own defaults, which any options sent here replace.
+   */
+  configureInferredProjects(options: Record<string, unknown>): void {
+    const inferredOptions = JSON.stringify({
+      jsx: 'preserve',
+      ...options,
+      allowImportingTsExtensions: true,
+      allowJs: true,
+    });
+    // tsserver rebuilds every such project each time it receives this
+    if (inferredOptions === this.inferredOptions) return;
+    this.inferredOptions = inferredOptions;
+    this.send('compilerOptionsForInferredProjects', {
+      options: JSON.parse(inferredOptions),
+    });
+  }
+
   /** Writes a request to tsserver and returns its seq, without waiting for a reply */
   private send(command: string, args?: Record<string, unknown>): number {
     // Nothing answers a request written to a tsserver that has exited, so each
@@ -337,12 +373,36 @@ export class TypeScriptServer {
   // so later requests still see the file, and the reply 5.6+ does send
   // matches no pending request and is dropped
   async openFile(filePath: string): Promise<void> {
-    // Taken before the read, so a write landing between the two leaves the
-    // recorded mtime behind the file and the next sync sends it again
-    const { mtimeMs, size } = await stat(filePath);
-    const content = await readFile(filePath, 'utf8');
-    this.send('open', { file: filePath, fileContent: content });
-    this.openFiles.set(filePath, { mtimeMs, size });
+    const { fileContent, sent } = await readFromDisk(filePath);
+    this.send('open', { file: filePath, fileContent });
+    this.openFiles.set(filePath, sent);
+  }
+
+  /**
+   * Opens files as they are on disk, and closes those that are gone, in one
+   * request. tsserver rebuilds its program for each request that changes a
+   * file: with an `open` for each, the move after one that changed 100 files of
+   * 1,000 took 2.4 seconds instead of 0.1.
+   */
+  async openAll(filePaths: string[]): Promise<void> {
+    const onDisk = await Promise.all(
+      filePaths.map((filePath) => readFromDisk(filePath).catch(() => null)),
+    );
+    const openFiles: Array<{ file: string; fileContent: string }> = [];
+    const closedFiles: string[] = [];
+    filePaths.forEach((file, index) => {
+      const found = onDisk[index];
+      if (found) {
+        openFiles.push({ file, fileContent: found.fileContent });
+        this.openFiles.set(file, found.sent);
+      } else if (this.openFiles.delete(file)) {
+        closedFiles.push(file);
+      }
+    });
+
+    if (openFiles.length > 0 || closedFiles.length > 0) {
+      this.send('updateOpen', { openFiles, closedFiles });
+    }
   }
 
   /**
@@ -352,8 +412,25 @@ export class TypeScriptServer {
    * the next syncOpenFiles sends the disk content back.
    */
   async openFileWithContent(filePath: string, content: string): Promise<void> {
-    this.send('open', { file: filePath, fileContent: content });
-    this.openFiles.set(filePath, { mtimeMs: Number.NaN, size: -1 });
+    this.openWithContent([{ file: filePath, fileContent: content }]);
+  }
+
+  /** The same for several files, in one request for the reason openAll gives */
+  openWithContent(openFiles: Array<{ file: string; fileContent: string }>) {
+    this.send('updateOpen', { openFiles });
+    for (const { file } of openFiles) {
+      this.openFiles.set(file, { mtimeMs: Number.NaN, size: -1 });
+    }
+  }
+
+  isOpen(filePath: string): boolean {
+    return this.openFiles.has(filePath);
+  }
+
+  /** Closes files in one request, for the reason openAll gives */
+  closeAll(filePaths: string[]): void {
+    this.send('updateOpen', { closedFiles: filePaths });
+    for (const filePath of filePaths) this.openFiles.delete(filePath);
   }
 
   async closeFile(filePath: string): Promise<void> {
@@ -369,27 +446,15 @@ export class TypeScriptServer {
    * An unchanged file costs one stat.
    */
   async syncOpenFiles(): Promise<void> {
-    await Promise.all(
+    const changed = await Promise.all(
       Array.from(this.openFiles, async ([filePath, sent]) => {
         const onDisk = await stat(filePath).catch(() => null);
-        if (!onDisk) {
-          await this.closeFile(filePath);
-        } else if (
-          onDisk.mtimeMs !== sent.mtimeMs ||
-          onDisk.size !== sent.size
-        ) {
-          // One deleted between the stat above and the read is closed instead,
-          // leaving tsserver to read the disk for itself
-          await this.openFile(filePath).catch(() => this.closeFile(filePath));
-        }
+        const isCurrent =
+          onDisk?.mtimeMs === sent.mtimeMs && onDisk.size === sent.size;
+        return isCurrent ? [] : [filePath];
       }),
     );
-  }
-
-  async reloadFile(filePath: string): Promise<void> {
-    await this.closeFile(filePath);
-    await this.openFile(filePath);
-    logger.debug({ filePath }, 'Reloaded file in tsserver');
+    await this.openAll(changed.flat());
   }
 
   isProjectLoaded(): boolean {

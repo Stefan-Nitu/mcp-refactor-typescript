@@ -115,13 +115,117 @@ describe('extractConstant', () => {
     expect(content).toContain('2 * PI * radius');
   });
 
+  it('should put a plain value above the function, for the whole file to use', async () => {
+    // Arrange
+    const filePath = join(testDir, 'src', 'vat.ts');
+    const file = (constant: string, rate: string) => `import './other.js';
+
+${constant}/** The VAT */
+export function vat(net: number) {
+  return net * ${rate};
+}
+
+export const percent = 0.21 * 100;
+export const other = 10.21;
+`;
+    await writeFile(filePath, file('', '0.21'), 'utf-8');
+
+    // Act
+    const response = await operation!.execute({
+      filePath,
+      line: 5,
+      text: '0.21',
+      name: 'VAT_RATE',
+    });
+
+    // Assert - it can mean something else where it is used as well
+    expect(await readFile(filePath, 'utf-8')).toBe(
+      file('const VAT_RATE = 0.21;\n\n', 'VAT_RATE'),
+    );
+    expect(response.message).toBe(
+      `Extracted constant "VAT_RATE"
+
+0.21 is also here, and unchanged:
+  • ${filePath}:10: export const percent = 0.21 * 100;`,
+    );
+  });
+
+  it.each([
+    'net * 2',
+    '[1, 2]',
+    '/a/g',
+    // Not declared yet where the constant would be
+    'LATER + 1',
+  ])('should keep %s inside the function', async (text) => {
+    // Arrange
+    const filePath = join(testDir, 'src', 'inside.ts');
+    await writeFile(
+      filePath,
+      `export function f(net: number) {
+  return [net, ${text}];
+}
+const LATER = 1;
+`,
+      'utf-8',
+    );
+
+    // Act
+    const response = await operation!.execute({
+      filePath,
+      line: 2,
+      text,
+      name: 'found',
+    });
+
+    // Assert
+    expect(response.message).toBe('Extracted constant "found"');
+    expect(await readFile(filePath, 'utf-8')).toBe(
+      `export function f(net: number) {
+  const found = ${text};
+  return [net, found];
+}
+const LATER = 1;
+`,
+    );
+  });
+
+  it.each([
+    // It would run before a constant below it has its value
+    ['app.listen(getPort());', false],
+    ['const start = () => getPort();\nstart();', false],
+    ['app.listen(1);', true],
+    ['function port() {\n  return getPort();\n}', true],
+    ['export { getPort };', true],
+    ["import { b } from './b.js';", true],
+    ['const getPortOf = app;', true],
+  ])(
+    'should see that %s allows a constant above the function: %j',
+    async (first, isAbove) => {
+      // Arrange
+      const filePath = join(testDir, 'src', 'early.ts');
+      const file = (constant: string, body: string) =>
+        `import { app } from './app.js';\n\n${first}\n\n${constant}function getPort() {\n${body}}\n`;
+      await writeFile(filePath, file('', '  return 3000;\n'), 'utf-8');
+
+      // Act
+      await operation!.execute({ filePath, text: '3000', name: 'PORT' });
+
+      // Assert
+      expect(await readFile(filePath, 'utf-8')).toBe(
+        isAbove
+          ? file('const PORT = 3000;\n\n', '  return PORT;\n')
+          : file('', '  const PORT = 3000;\n  return PORT;\n'),
+      );
+    },
+  );
+
   it('should preserve indentation when extracting constant', async () => {
     // Arrange
     const filePath = join(testDir, 'src', 'indentation.ts');
     await writeFile(
       filePath,
-      `function calculatePrice(quantity: number) {
-  const tax = quantity * 0.15;
+      `function calculatePrice(quantity: number, rate: number) {
+  const tax = quantity * (rate / 100);
   return tax;
 }`,
       'utf-8',
@@ -131,7 +235,7 @@ describe('extractConstant', () => {
     const response = await operation!.execute({
       filePath,
       line: 2,
-      text: '0.15',
+      text: 'rate / 100',
       name: 'TAX_RATE',
     });
 

@@ -106,9 +106,11 @@ const absolutePath = z.string().refine(isAbsolute, {
 export const fileOperationsTool: GroupedTool = {
   name: 'file_operations',
   title: 'File Operations',
-  description: `Rename/move TypeScript files - auto-updates ALL imports (<1s, 47 refs across 12 files).
+  description: `Rename/move TypeScript files and update the imports that point at them, also in tests and scripts that tsconfig.json leaves out.
 
-vs Edit/Bash: They break imports. This catches dynamic imports, mocks, re-exports.
+vs Edit/Bash: They break imports. This also updates re-exports, dynamic imports and the paths in vi.mock/jest.mock.
+
+Not updated: other packages in a monorepo. The answer lists the lines that still have the old name, and the type errors the move caused, so no grep or tsc is needed afterwards.
 
 Use when: Renaming/moving TS/JS files. Always use this, not mv/Edit.`,
   annotations: {
@@ -189,9 +191,9 @@ Use when: Renaming/moving TS/JS files. Always use this, not mv/Edit.`,
 export const codeQualityTool: GroupedTool = {
   name: 'code_quality',
   title: 'Code Quality',
-  description: `Fix ALL TypeScript errors + organize imports + remove unused (<1s, 20+ issues).
+  description: `Fix the TypeScript errors that have a quick fix + organize imports + remove unused code, in one file or with one call in every file of a folder.
 
-vs Manual: Compiler-verified, preserves side-effects, finds hidden issues.
+vs Manual: Compiler-verified, preserves side-effects, finds hidden issues. An error without a quick fix, such as a wrong type, stays, and the result lists it.
 
 Use when: After refactoring or before commits. Use proactively.`,
   annotations: {
@@ -209,7 +211,9 @@ Use when: After refactoring or before commits. Use proactively.`,
       OperationName.FIX_ALL,
       OperationName.REMOVE_UNUSED,
     ]),
-    filePath: absolutePath.describe('Absolute path of the file to act on.'),
+    filePath: absolutePath.describe(
+      'Absolute path of the file to act on, or of a folder to do every source file in it.',
+    ),
     preview: z.boolean().optional(),
   }),
   async execute(args, registry) {
@@ -221,11 +225,15 @@ Use when: After refactoring or before commits. Use proactively.`,
 export const refactoringTool: GroupedTool = {
   name: 'refactoring',
   title: 'Refactoring',
-  description: `Rename symbols, extract functions, or move symbols to files (auto-updates imports).
+  description: `Rename symbols, extract functions (also a block of lines), constants or variables, move symbols to files (auto-updates imports), or write out inferred return types: of one function, or without text of every function in the file at once. A name is enough to find a symbol in its file, and for rename in the whole project: no need to search for it first.
 
-vs Edit: Updates ALL refs (imports, JSDoc, dynamic imports). Impossible by hand.
+vs Edit: under the folder of tsconfig.json, rename updates every reference (imports, JSDoc, dynamic imports) and move_to_file every import and re-export, also in tests and scripts that tsconfig.json leaves out.
 
-Use when: Renaming, extracting, or moving symbols between files. Always use this.`,
+Not updated: other packages in a monorepo. The answer lists the lines that still have the old name, and the type errors the change caused, so no grep or tsc is needed afterwards.
+
+move_to_file takes along the types, constants and functions that only the moved code uses, unless you pass includeHelpers: false.
+
+Use when: Renaming, extracting, or moving symbols between files, or adding return types. Always use this.`,
   annotations: {
     readOnlyHint: false,
     destructiveHint: false,
@@ -248,9 +256,32 @@ Use when: Renaming, extracting, or moving symbols between files. Always use this
         OperationName.MOVE_TO_FILE,
         OperationName.INFER_RETURN_TYPE,
       ]),
-      filePath: absolutePath.describe('Absolute path of the file to act on.'),
-      line: z.number().int().positive('Line must be a positive integer'),
-      text: z.string().min(1, 'Text cannot be empty'),
+      filePath: absolutePath.describe(
+        'Absolute path of the file to act on. For rename, when you do not know which file declares the symbol: the absolute path of the project folder.',
+      ),
+      line: z
+        .number()
+        .int()
+        .positive('Line must be a positive integer')
+        .optional()
+        .describe(
+          '1-based line the text is on. Only needed when the file has the text in more than one place, or with endLine.',
+        ),
+      endLine: z
+        .number()
+        .int()
+        .positive('End line must be a positive integer')
+        .optional()
+        .describe(
+          'For extract_function: extract the whole lines from line up to and including this one. Leave out text.',
+        ),
+      text: z
+        .string()
+        .min(1, 'Text cannot be empty')
+        .optional()
+        .describe(
+          'Exact text to act on, within one line: the name of the symbol, or the expression to extract. The first whole-word match on the line is used. Without it, infer_return_type does every function in the file.',
+        ),
       name: z
         .string()
         .optional()
@@ -261,6 +292,12 @@ Use when: Renaming, extracting, or moving symbols between files. Always use this
         .optional()
         .describe(
           'Required for move_to_file: absolute path of the file to move the symbol into. Created if it does not exist; omit to move into a new file named after the symbol.',
+        ),
+      includeHelpers: z
+        .boolean()
+        .optional()
+        .describe(
+          'For move_to_file, which takes along the types, constants and functions that only the moved code uses, unless this is false. Then they stay, exported where needed, and the new file imports them from the old one.',
         ),
       preview: z
         .boolean()
@@ -275,7 +312,20 @@ Use when: Renaming, extracting, or moving symbols between files. Always use this
       {
         message: `name is required for ${OperationName.RENAME} operation`,
       },
-    ),
+    )
+    .superRefine(({ operation, line, endLine, text }, ctx) => {
+      const isWholeFile =
+        operation === OperationName.INFER_RETURN_TYPE && line === undefined;
+      const isBlock =
+        operation === OperationName.EXTRACT_FUNCTION &&
+        line !== undefined &&
+        endLine !== undefined;
+      if (text !== undefined || isWholeFile || isBlock) return;
+      ctx.addIssue({
+        code: 'custom',
+        message: `text is required for ${operation} operation`,
+      });
+    }),
   async execute(args, registry) {
     return runOperation(refactoringTool, args, registry);
   },
@@ -285,11 +335,11 @@ Use when: Renaming, extracting, or moving symbols between files. Always use this
 export const workspaceTool: GroupedTool = {
   name: 'workspace',
   title: 'Workspace',
-  description: `Find references (type-aware) | Cleanup | Move+organize+fix | Restart tsserver.
+  description: `Find references (type-aware) | Find or delete dead code | Move+organize+fix | Restart tsserver.
 
-vs grep: Finds dynamic imports, JSDoc, type-only imports grep misses. ⚠️ Can DELETE.
+vs grep: Follows a symbol that a re-export renames, and skips comments, strings and other symbols with the same name. Does not search other packages in a monorepo. ⚠️ Can DELETE.
 
-Use when: Before renaming/refactoring. Use find_references first to see impact.`,
+Use when: Before renaming/refactoring. Use find_references first to see impact. To find the dead code of a project, do not read its files first: start with cleanup_codebase, deleteUnusedFiles and preview: true. It follows every import, also those of tests and scripts, and changes nothing. The answer has the exact code that goes, what else mentions it, what only tests use, and what is unused inside the files.`,
   annotations: {
     readOnlyHint: false,
     destructiveHint: true, // cleanup_codebase can delete files
@@ -311,7 +361,7 @@ Use when: Before renaming/refactoring. Use find_references first to see impact.`
       filePath: absolutePath
         .optional()
         .describe(
-          'Required for find_references: absolute path of the file holding the symbol.',
+          'Required for find_references: absolute path of the file holding the symbol, or of the project folder when you do not know which file declares it.',
         ),
       line: z
         .number()
@@ -319,7 +369,7 @@ Use when: Before renaming/refactoring. Use find_references first to see impact.`
         .positive()
         .optional()
         .describe(
-          'Required for find_references: 1-based line the symbol appears on.',
+          'For find_references: 1-based line the symbol appears on. Only needed when the file declares it in more than one place.',
         ),
       text: z
         .string()
@@ -345,13 +395,13 @@ Use when: Before renaming/refactoring. Use find_references first to see impact.`
         .boolean()
         .optional()
         .describe(
-          'cleanup_codebase only: DELETES files it judges unreachable. Requires entrypoints, which decide what counts as reachable, and directory set to the project root - the directory containing tsconfig.json.',
+          'cleanup_codebase only: DELETES files it judges unreachable. Requires entrypoints, which decide what counts as reachable, and directory set to the project root - the directory containing tsconfig.json. With preview: true it only lists them, and the unused exports.',
         ),
       entrypoints: z
         .array(z.string())
         .optional()
         .describe(
-          'Required by cleanup_codebase when deleteUnusedFiles is true: regex patterns for the files reachability is traced from, e.g. ["src/main\\\\.ts$"].',
+          'Required by cleanup_codebase when deleteUnusedFiles is true, except in a preview, which without it starts from main, index, app and server files. Regex patterns for the files reachability is traced from, e.g. ["src/main\\\\.ts$"]. Tests, config files, what package.json names by path, and files that tsconfig.json leaves out count without a pattern.',
         ),
       preview: z
         .boolean()
@@ -369,7 +419,6 @@ Use when: Before renaming/refactoring. Use find_references first to see impact.`
 
       if (data.operation === OperationName.FIND_REFERENCES) {
         if (!data.filePath) return missing('filePath');
-        if (data.line === undefined) return missing('line');
         if (!data.text) return missing('text');
       }
       if (data.operation === OperationName.REFACTOR_MODULE) {
@@ -378,7 +427,7 @@ Use when: Before renaming/refactoring. Use find_references first to see impact.`
       }
       if (data.operation === OperationName.CLEANUP_CODEBASE) {
         if (!data.directory) return missing('directory');
-        if (data.deleteUnusedFiles && !data.entrypoints)
+        if (data.deleteUnusedFiles && !data.preview && !data.entrypoints)
           return ctx.addIssue({
             code: 'custom',
             message: `entrypoints is required when deleteUnusedFiles: true to prevent accidental deletion. Specify your app's entry points like ["src/main\\\\.ts$"] or use defaults at your own risk.`,

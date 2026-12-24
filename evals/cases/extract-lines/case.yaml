@@ -1,0 +1,19 @@
+schema_version: "1.1"
+name: extract-lines
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Pull the discount calculation in checkout() in src/checkout.ts into its own function.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: extracted
+    type: regex
+    target: { source: file, path: src/checkout.ts }
+    pattern: '^(?![\s\S]*function checkout\((?:(?!\n\})[\s\S])*tier === ''gold'')[\s\S]*function checkout\((?:(?!\n\})[\s\S])*iscount\w*\('
+  - name: no-failed-call
+    type: regex
+    target: trace
+    pattern: 'status\\*": ?\\*"error|Input validation error'
+    match: not_contains

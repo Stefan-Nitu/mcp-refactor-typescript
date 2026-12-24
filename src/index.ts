@@ -37,7 +37,7 @@ function toolResponse(response: Record<string, unknown>, failed: boolean) {
     content: [
       {
         type: 'text' as const,
-        text: JSON.stringify(response, null, 2),
+        text: JSON.stringify(response),
       },
     ],
     isError: failed,
@@ -58,12 +58,12 @@ function createServer(skills: SkillCatalog): McpServer {
       extensions: [skills],
       // Clients that defer tool definitions, such as Claude Code and Codex, show
       // the model only tool names, so this is what tells it when to look for them
-      instructions: `Refactors TypeScript and JavaScript through the TypeScript language service, updating every import and reference that mv, sed or a text edit would leave broken. Use these tools instead of editing by hand whenever you:
+      instructions: `Refactors TypeScript and JavaScript through the TypeScript language service, updating the imports and references that mv, sed or a text edit would leave broken. Use these tools instead of editing by hand whenever you:
 - rename or move a .ts/.tsx/.js/.jsx file: file_operations
-- rename a symbol, extract a function, constant or variable, or move a declaration to another file: refactoring
+- rename a symbol, extract a function, constant or variable, move a declaration to another file, or add return types: refactoring
 - organize imports, fix TypeScript errors or remove unused code: code_quality
-- list every reference to a symbol before changing it: workspace (find_references)
-Every path must be absolute. Pass preview: true to see the edits without applying them. workspace's cleanup_codebase with deleteUnusedFiles: true deletes files.
+- list every reference to a symbol before changing it, or the dead code of a project: workspace (find_references, cleanup_codebase)
+Every path must be absolute. The answer lists every edit it made, the type errors it caused and where the old name is left, so no tsc or grep is needed afterwards. preview: true makes none, which is worth an extra call only before workspace's cleanup_codebase with deleteUnusedFiles: true, as that deletes files.
 Every operation, with examples: the operations://catalog resource.`,
     },
   );
@@ -169,11 +169,10 @@ async function main() {
     cleanupStarted = true;
 
     logger.info('Shutting down...');
-    flushLogs();
 
-    const timeoutId = setTimeout(() => {
+    const timeoutId = setTimeout(async () => {
       logger.error('Cleanup timeout - forcing exit after 5 seconds');
-      flushLogs();
+      await flushLogs();
       process.exit(1);
     }, 5000);
 
@@ -183,11 +182,12 @@ async function main() {
 
       clearTimeout(timeoutId);
       logger.info('Cleanup completed successfully');
+      await flushLogs();
       process.exit(0);
     } catch (error) {
       clearTimeout(timeoutId);
       logger.error({ err: error }, 'Error during cleanup');
-      flushLogs();
+      await flushLogs();
       process.exit(1);
     }
   };
@@ -197,11 +197,15 @@ async function main() {
 
   process.stdin.once('end', cleanup);
   process.stdin.once('close', cleanup);
+  // When it cannot write an answer, the SDK stops reading stdin, and neither of
+  // the two above comes any more
+  process.stdout.once('close', cleanup);
 
   logger.info('Server started with tsserver (TypeScript/JavaScript support)');
 }
 
-main().catch((error) => {
+main().catch(async (error) => {
   logger.error({ err: error }, 'Fatal error');
+  await flushLogs();
   process.exit(1);
 });

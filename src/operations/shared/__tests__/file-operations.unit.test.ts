@@ -103,6 +103,55 @@ describe('FileOperations', () => {
     });
   });
 
+  describe('changed', () => {
+    it('should remember what a file held before its first change', async () => {
+      // Arrange
+      const operations = new FileOperations();
+      const filePath = join(testDir, 'written-twice.ts');
+      await writeFile(filePath, 'first\n', 'utf-8');
+
+      // Act
+      await operations.writeLines(filePath, ['second', '']);
+      await operations.writeLines(filePath, ['third', '']);
+
+      // Assert
+      expect(await readFile(filePath, 'utf-8')).toBe('third\n');
+      expect([...operations.changed]).toEqual([
+        [filePath, { path: filePath, text: 'first\n' }],
+      ]);
+    });
+
+    it('should know a new file from a changed one', async () => {
+      // Arrange
+      const operations = new FileOperations();
+      const filePath = join(testDir, 'created.ts');
+
+      // Act
+      await operations.writeLines(filePath, ['new']);
+
+      // Assert
+      expect([...operations.changed]).toEqual([[filePath, null]]);
+    });
+
+    it('should follow a file that is changed and then moved', async () => {
+      // Arrange
+      const operations = new FileOperations();
+      const source = join(testDir, 'leaving.ts');
+      const destination = join(testDir, 'new', 'folder', 'arrived.ts');
+      await writeFile(source, 'first', 'utf-8');
+
+      // Act
+      await operations.writeLines(source, ['second']);
+      await operations.move(source, destination);
+
+      // Assert
+      expect(await readFile(destination, 'utf-8')).toBe('second');
+      expect([...operations.changed]).toEqual([
+        [destination, { path: source, text: 'first' }],
+      ]);
+    });
+  });
+
   describe('resolvePath', () => {
     it('should resolve relative path to absolute', () => {
       // Arrange

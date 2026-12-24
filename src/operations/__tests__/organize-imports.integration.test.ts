@@ -65,6 +65,37 @@ console.error(a, b, c);
     expect(organized).toContain('utils.js');
   });
 
+  it('should report no change when the imports are in order already', async () => {
+    // Arrange
+    const filePath = join(testDir, 'src', 'ordered.ts');
+    const code = `import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+export const read = (name: string) => readFile(join('.', name));
+`;
+    await writeFile(filePath, code, 'utf-8');
+
+    // Act
+    const response = await operation!.execute({ filePath });
+
+    // Assert
+    expect(response.message).toBe('No import changes needed');
+    expect(response.filesChanged).toEqual([]);
+    expect(await readFile(filePath, 'utf-8')).toBe(code);
+  });
+
+  it('should leave an empty export as it is written', async () => {
+    // Arrange - TypeScript would write export { };
+    const filePath = join(testDir, 'src', 'script.ts');
+    await writeFile(filePath, 'console.error(1);\nexport {};\n', 'utf-8');
+
+    // Act
+    const { message } = await operation!.execute({ filePath });
+
+    // Assert
+    expect(message).toBe('No import changes needed');
+  });
+
   it('should organize imports even when none are used', async () => {
     // Arrange
     const filePath = join(testDir, 'src', 'unused.ts');

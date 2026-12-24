@@ -1,0 +1,24 @@
+schema_version: "1.1"
+name: return-types
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Add explicit return types to the functions in src/pricing.ts.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: types-added
+    type: regex
+    target: { source: file, path: src/pricing.ts }
+    pattern: '^(?![\s\S]*function \w+\([^)]*\) \{)[\s\S]*function summarize\('
+  - name: used-infer-return-type
+    type: tool_used
+    tool: mcp__plugin_refactor-evals_refactor__refactoring
+    input_match: 'infer_return_type'
+    arm: with-only
+  - name: used-server
+    type: regex
+    target: trace
+    pattern: '"name":"mcp__plugin_refactor-evals_refactor__'
+    arm: with-only

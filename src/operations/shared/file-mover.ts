@@ -3,8 +3,7 @@
  */
 
 import { lstatSync } from 'node:fs';
-import { mkdir, rename } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, sep } from 'node:path';
 import type {
   RefactorResult,
   TypeScriptServer,
@@ -12,7 +11,11 @@ import type {
 import type { TSFileEdit } from '../../language-servers/typescript/tsserver-types.js';
 import { logger } from '../../utils/logger.js';
 import { EditApplicator } from './edit-applicator.js';
+import { FileDiscovery } from './file-discovery.js';
 import { FileOperations } from './file-operations.js';
+import { describeMentions } from './mentions.js';
+import { mocksAsImports } from './mock-copy.js';
+import { importNames, moduleName } from './module-names.js';
 import { StringLiteralPathUpdater } from './string-literal-path-updater.js';
 
 export function destinationTaken(
@@ -43,12 +46,39 @@ function isTaken(sourcePath: string, destinationPath: string): boolean {
   return destination.ino !== source.ino || destination.dev !== source.dev;
 }
 
+/**
+ * Says where the repository still has the old names of moved files. One that
+ * kept its name is looked for with as many folders as the new path does not end
+ * with, and an `index` not at all: it is imported by its folder, and most
+ * folders have one. Neither is one that is still in its folder, with another
+ * extension.
+ */
+export async function describeOldNames(
+  moves: Array<{ source: string; destination: string }>,
+): Promise<string> {
+  const names = moves.flatMap(({ source, destination }) => {
+    const name = moduleName(source);
+    if (name === 'index') return [];
+    const endOf = (path: string, folders: number) =>
+      [...dirname(path).split(sep).slice(-folders), moduleName(path)].join('/');
+    if (name !== moduleName(destination)) return [name];
+    if (dirname(source) === dirname(destination)) return [];
+    let folders = 1;
+    while (endOf(source, folders) === endOf(destination, folders)) folders++;
+    return [endOf(source, folders)];
+  });
+  return names.length > 0
+    ? describeMentions(names, dirname(moves[0].destination))
+    : '';
+}
+
 export class FileMover {
   constructor(
     private tsServer: TypeScriptServer,
     private fileOps: FileOperations = new FileOperations(),
     private editApplicator: EditApplicator = new EditApplicator(),
     private mockUpdater: StringLiteralPathUpdater = new StringLiteralPathUpdater(),
+    private discovery: FileDiscovery = new FileDiscovery(tsServer),
   ) {}
 
   async performMove(
@@ -60,15 +90,28 @@ export class FileMover {
       return destinationTaken(sourcePath, destinationPath);
     }
 
-    const edits = await this.tsServer.sendRequest<TSFileEdit[]>(
-      'getEditsForFileRename',
-      {
+    const mentioning = await this.discovery.filesMentioning(sourcePath);
+    await this.openMocksAsImports(sourcePath, mentioning);
+
+    const edits =
+      (await this.tsServer.sendRequest<TSFileEdit[]>('getEditsForFileRename', {
         oldFilePath: sourcePath,
         newFilePath: destinationPath,
-      },
-    );
+      })) ?? [];
 
-    if (!edits || edits.length === 0) {
+    // Listed with no edits of its own, so that its mock paths are updated below
+    for (const fileName of mentioning) {
+      if (edits.some((edit) => edit.fileName === fileName)) continue;
+      const mockUpdates = this.mockUpdater.findMockPathUpdates(
+        (await this.fileOps.readLines(fileName)).join('\n'),
+        fileName,
+        sourcePath,
+        destinationPath,
+      );
+      if (mockUpdates.length > 0) edits.push({ fileName, textChanges: [] });
+    }
+
+    if (edits.length === 0) {
       if (preview) {
         return {
           success: true,
@@ -82,8 +125,7 @@ export class FileMover {
         };
       }
 
-      await this.ensureDirectoryExists(destinationPath);
-      await rename(sourcePath, destinationPath);
+      await this.fileOps.move(sourcePath, destinationPath);
       await this.syncMovedFile(sourcePath, destinationPath, []);
 
       return {
@@ -108,25 +150,27 @@ export class FileMover {
         destinationPath,
       );
 
-      const allTextChanges = [...fileEdit.textChanges];
-      for (const mockUpdate of mockUpdates) {
-        const start = {
-          line: mockUpdate.line,
-          offset: mockUpdate.column,
-        };
-        const end = {
-          line: mockUpdate.line,
-          offset: mockUpdate.column + mockUpdate.old.length,
-        };
+      // tsserver can have updated the same path, but then with the extension of
+      // the other imports instead of its own. Both edits would corrupt it
+      const otherChanges = fileEdit.textChanges.filter(
+        ({ start }) =>
+          !mockUpdates.some(
+            ({ line, column }) =>
+              start.line === line && start.offset === column,
+          ),
+      );
+      const mockChanges = mockUpdates.map(
+        ({ line, column, old, new: path }) => ({
+          start: { line, offset: column },
+          end: { line, offset: column + old.length },
+          newText: path,
+        }),
+      );
 
-        allTextChanges.push({
-          start,
-          end,
-          newText: mockUpdate.new,
-        });
-      }
-
-      const sortedChanges = this.editApplicator.sortEdits(allTextChanges);
+      const sortedChanges = this.editApplicator.sortEdits([
+        ...otherChanges,
+        ...mockChanges,
+      ]);
       const fileChanges = this.editApplicator.buildFileChanges(
         originalLines,
         sortedChanges,
@@ -158,8 +202,7 @@ export class FileMover {
       };
     }
 
-    await this.ensureDirectoryExists(destinationPath);
-    await rename(sourcePath, destinationPath);
+    await this.fileOps.move(sourcePath, destinationPath);
     await this.syncMovedFile(sourcePath, destinationPath, edits);
 
     return {
@@ -171,6 +214,27 @@ export class FileMover {
         'fix_all - Fix any errors from the move',
       ],
     };
+  }
+
+  /**
+   * Lets tsserver update the mock paths as well. The next sync sends it the
+   * files as they are on disk again.
+   */
+  private async openMocksAsImports(
+    sourcePath: string,
+    mentioning: string[],
+  ): Promise<void> {
+    const names = importNames(sourcePath);
+    const copies: Array<{ file: string; fileContent: string }> = [];
+    for (const file of [sourcePath, ...mentioning]) {
+      const text = (await this.fileOps.readLines(file)).join('\n');
+      const copy = mocksAsImports(
+        text,
+        file === sourcePath ? undefined : names,
+      );
+      if (copy !== text) copies.push({ file, fileContent: copy });
+    }
+    if (copies.length > 0) this.tsServer.openWithContent(copies);
   }
 
   /**
@@ -186,22 +250,17 @@ export class FileMover {
   ): Promise<void> {
     try {
       await this.tsServer.closeFile(sourcePath);
-      await this.tsServer.openFile(destinationPath);
-
-      for (const fileEdit of edits) {
-        if (fileEdit.fileName === sourcePath) continue;
-        await this.tsServer.reloadFile(fileEdit.fileName);
-      }
+      await this.tsServer.openAll([
+        destinationPath,
+        ...edits
+          .map((fileEdit) => fileEdit.fileName)
+          .filter((fileName) => fileName !== sourcePath),
+      ]);
     } catch (error) {
       logger.debug(
         { sourcePath, destinationPath, error },
         'Failed to sync moved file in tsserver',
       );
     }
-  }
-
-  private async ensureDirectoryExists(filePath: string): Promise<void> {
-    const dir = dirname(filePath);
-    await mkdir(dir, { recursive: true });
   }
 }

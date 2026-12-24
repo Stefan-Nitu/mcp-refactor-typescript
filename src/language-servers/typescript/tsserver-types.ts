@@ -27,6 +27,9 @@ export interface TSFileEdit {
 export interface TSRenameLoc {
   start: TSPosition;
   end: TSPosition;
+  /** What goes around the new name, when aliases are asked for */
+  prefixText?: string;
+  suffixText?: string;
 }
 
 interface TSRenameFileLocation {
@@ -37,6 +40,7 @@ interface TSRenameFileLocation {
 export interface TSRenameResponse {
   info: {
     canRename: boolean;
+    localizedErrorMessage?: string;
     displayName?: string;
     fullDisplayName?: string;
     kind?: string;

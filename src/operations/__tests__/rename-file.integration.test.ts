@@ -7,7 +7,7 @@ import {
   expect,
   it,
 } from 'bun:test';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { TypeScriptServer } from '../../language-servers/typescript/tsserver-client.js';
 import type { RenameFileOperation } from '../rename-file.js';
@@ -237,6 +237,48 @@ export const version = getVersion();`;
     });
   });
 
+  describe('folder imports', () => {
+    // NodeNext does not let an ES module import a folder
+    beforeAll(() =>
+      setupTestWorkspace(testDir, {
+        module: 'ESNext',
+        moduleResolution: 'Bundler',
+      }),
+    );
+    afterAll(() => setupTestWorkspace(testDir));
+
+    it('should update a folder import outside tsconfig.json when its index file is renamed', async () => {
+      // Arrange
+      const indexPath = join(testDir, 'src', 'widgets', 'index.ts');
+      const outsidePath = join(testDir, 'test', 'button.test.ts');
+      await mkdir(join(testDir, 'src', 'widgets'), { recursive: true });
+      await mkdir(join(testDir, 'test'), { recursive: true });
+      await writeFile(indexPath, 'export const button = 1;\n', 'utf-8');
+      await writeFile(
+        join(testDir, 'src', 'page.ts'),
+        "import { button } from './widgets';\nconsole.error(button);\n",
+        'utf-8',
+      );
+      await writeFile(
+        outsidePath,
+        "import { button } from '../src/widgets';\nconsole.error(button);\n",
+        'utf-8',
+      );
+
+      // Act
+      const response = await operation!.execute({
+        sourcePath: indexPath,
+        name: 'main.ts',
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await readFile(outsidePath, 'utf-8')).toBe(
+        "import { button } from '../src/widgets/main';\nconsole.error(button);\n",
+      );
+    });
+  });
+
   describe('edge cases', () => {
     it('should update mock paths in test files', async () => {
       // Arrange
@@ -276,6 +318,136 @@ describe('service', () => {
       );
       expect(testFileContent).toContain("vi.mock('./app-service.js');");
       expect(testFileContent).not.toContain("vi.mock('./service.js');");
+    });
+
+    it('should update imports outside tsconfig.json when files inside it import the file too', async () => {
+      // Arrange
+      const oldPath = join(testDir, 'src', 'mailer.ts');
+      const outsidePath = join(testDir, 'test', 'mailer.test.ts');
+      await mkdir(join(testDir, 'test'), { recursive: true });
+      await writeFile(oldPath, 'export function send() {}\n', 'utf-8');
+      await writeFile(
+        join(testDir, 'src', 'signup.ts'),
+        "import { send } from './mailer.js';\nsend();\n",
+        'utf-8',
+      );
+      await writeFile(
+        outsidePath,
+        "import { send } from '../src/mailer.js';\nsend();\n",
+        'utf-8',
+      );
+
+      // Act
+      const response = await operation!.execute({
+        sourcePath: oldPath,
+        name: 'email.ts',
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await readFile(outsidePath, 'utf-8')).toBe(
+        "import { send } from '../src/email.js';\nsend();\n",
+      );
+    });
+
+    it('should update mock paths in files that never import the module', async () => {
+      // Arrange
+      const oldPath = join(testDir, 'src', 'gateway.ts');
+      const insidePath = join(testDir, 'src', 'orders.test.ts');
+      const outsidePath = join(testDir, 'test', 'orders.test.ts');
+      await mkdir(join(testDir, 'test'), { recursive: true });
+      await writeFile(oldPath, 'export function pay() {}\n', 'utf-8');
+      await writeFile(
+        join(testDir, 'src', 'orders.ts'),
+        "import { pay } from './gateway.js';\npay();\n",
+        'utf-8',
+      );
+      await writeFile(
+        insidePath,
+        "import './orders.js';\nvi.mock('./gateway.js', () => ({}));\n",
+        'utf-8',
+      );
+      await writeFile(
+        outsidePath,
+        "import '../src/orders.js';\nvi.mock('../src/gateway', () => ({}));\n",
+        'utf-8',
+      );
+
+      // Act
+      const response = await operation!.execute({
+        sourcePath: oldPath,
+        name: 'payments.ts',
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await readFile(insidePath, 'utf-8')).toBe(
+        "import './orders.js';\nvi.mock('./payments.js', () => ({}));\n",
+      );
+      expect(await readFile(outsidePath, 'utf-8')).toBe(
+        "import '../src/orders.js';\nvi.mock('../src/payments', () => ({}));\n",
+      );
+      expect(response.filesChanged.map((f) => f.path)).toEqual(
+        expect.arrayContaining([insidePath, outsidePath]),
+      );
+    });
+
+    it('should update the other tests when a test helper outside tsconfig.json is renamed', async () => {
+      // Arrange
+      const oldPath = join(testDir, 'test', 'session.ts');
+      const importerPath = join(testDir, 'test', 'login.test.ts');
+      const mockerPath = join(testDir, 'test', 'logout.test.ts');
+      await mkdir(join(testDir, 'test'), { recursive: true });
+      await writeFile(oldPath, 'export function signIn() {}\n', 'utf-8');
+      await writeFile(
+        importerPath,
+        "import { signIn } from './session.js';\nsignIn();\n",
+        'utf-8',
+      );
+      await writeFile(
+        mockerPath,
+        "vi.mock('./session.js', () => ({}));\n",
+        'utf-8',
+      );
+
+      // Act
+      const response = await operation!.execute({
+        sourcePath: oldPath,
+        name: 'account.ts',
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await readFile(importerPath, 'utf-8')).toBe(
+        "import { signIn } from './account.js';\nsignIn();\n",
+      );
+      expect(await readFile(mockerPath, 'utf-8')).toBe(
+        "vi.mock('./account.js', () => ({}));\n",
+      );
+    });
+
+    it('should update a dynamic import once when the new name has another length', async () => {
+      // Arrange
+      const oldPath = join(testDir, 'src', 'tax.ts');
+      const importerPath = join(testDir, 'src', 'lazy.ts');
+      await writeFile(oldPath, 'export const rate = 1;\n', 'utf-8');
+      await writeFile(
+        importerPath,
+        "async function load() {\n  return await import('./tax.js');\n}\n",
+        'utf-8',
+      );
+
+      // Act
+      const response = await operation!.execute({
+        sourcePath: oldPath,
+        name: 'tax-rates.ts',
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await readFile(importerPath, 'utf-8')).toBe(
+        "async function load() {\n  return await import('./tax-rates.js');\n}\n",
+      );
     });
 
     it('should handle renaming file with exports but no importers', async () => {

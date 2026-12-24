@@ -1,0 +1,19 @@
+schema_version: "1.1"
+name: extract-constant
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Give the 200 in src/checkout.ts a name.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: named
+    type: regex
+    target: { source: file, path: src/checkout.ts }
+    pattern: '^(?=[\s\S]*const \w+ = 200\b)(?=[\s\S]*subtotal > [A-Za-z_]\w*)'
+  - name: used-server
+    type: regex
+    target: trace
+    pattern: '"name":"mcp__plugin_refactor-evals_refactor__'
+    arm: with-only

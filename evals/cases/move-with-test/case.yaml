@@ -1,0 +1,27 @@
+schema_version: "1.1"
+name: move-with-test
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Move src/notifications.ts and its test into src/email/.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: source-moved
+    type: regex
+    target: { source: file, path: src/email/notifications.ts }
+    pattern: '^(?=[\s\S]*from [''"]\.\./mailer)(?=[\s\S]*from [''"]\.\./users)(?=[\s\S]*function notifyShipped\()'
+  - name: mock-follows
+    type: regex
+    target: { source: file, path: src/email/notifications.test.ts }
+    pattern: '^(?=[\s\S]*vi\.mock\([''"]\.\./mailer)(?=[\s\S]*from [''"]\.\./mailer)(?=[\s\S]*from [''"]\./notifications)'
+  - name: importer-updated
+    type: regex
+    target: { source: file, path: src/routes/orders.ts }
+    pattern: 'from [''"]\.\./email/notifications'
+  - name: used-server
+    type: regex
+    target: trace
+    pattern: '"name":"mcp__plugin_refactor-evals_refactor__'
+    arm: with-only

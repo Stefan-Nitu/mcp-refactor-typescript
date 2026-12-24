@@ -25,6 +25,8 @@ import {
   createRenameFileOperation,
   createRenameOperation,
   createRestartTsServerOperation,
+  createTypeCheck,
+  forEveryFile,
 } from './operations/shared/operation-factory.js';
 import { logger } from './utils/logger.js';
 
@@ -60,15 +62,22 @@ export class OperationRegistry {
     );
     this.operations.set(
       OperationName.ORGANIZE_IMPORTS,
-      createOrganizeImportsOperation(this.tsServer),
+      forEveryFile(
+        this.tsServer,
+        createOrganizeImportsOperation(this.tsServer),
+      ),
     );
     this.operations.set(
       OperationName.FIX_ALL,
-      createFixAllOperation(this.tsServer),
+      forEveryFile(this.tsServer, createFixAllOperation(this.tsServer)),
     );
     this.operations.set(
       OperationName.REMOVE_UNUSED,
-      createRemoveUnusedOperation(this.tsServer),
+      forEveryFile(
+        this.tsServer,
+        createRemoveUnusedOperation(this.tsServer),
+        createRemoveUnusedOperation(this.tsServer, { isForOneFile: true }),
+      ),
     );
     this.operations.set(
       OperationName.FIND_REFERENCES,
@@ -106,6 +115,11 @@ export class OperationRegistry {
       OperationName.RESTART_TSSERVER,
       createRestartTsServerOperation(this.tsServer),
     );
+
+    const typeCheck = createTypeCheck(this.tsServer);
+    for (const [name, operation] of this.operations) {
+      this.operations.set(name, typeCheck.after(operation));
+    }
   }
 
   getOperation(name: OperationName): Operation | undefined {

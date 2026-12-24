@@ -26,12 +26,32 @@ describe('Grouped Tools Schema Validation', () => {
         // Act & Assert
         expect(shape.name.description).toContain('rename');
         expect(shape.destinationPath.description).toContain('move_to_file');
+        expect(shape.includeHelpers.description).toContain('move_to_file');
+      });
+
+      it('should say that move_to_file takes helpers along unless told not to', () => {
+        // Act & Assert
+        for (const text of [
+          refactoringTool.description,
+          shape.includeHelpers.description,
+        ]) {
+          expect(text).toMatch(/takes along .* unless .* false/i);
+        }
       });
 
       it('should say each path parameter takes an absolute path', () => {
         // Act & Assert
         expect(shape.filePath.description).toMatch(/absolute path/i);
         expect(shape.destinationPath.description).toMatch(/absolute path/i);
+      });
+
+      // evals/ showed Claude guessing wrong on both limits, every time
+      it('should say what line and text can select', () => {
+        // Act & Assert
+        expect(shape.line.description).toMatch(/1-based/i);
+        expect(shape.line.description).toMatch(/only needed when/i);
+        expect(shape.text.description).toMatch(/one line/i);
+        expect(shape.endLine.description).toContain('extract_function');
       });
     });
 
@@ -274,6 +294,54 @@ describe('Grouped Tools Schema Validation', () => {
         expect(() => schema.parse(input)).not.toThrow();
       });
 
+      it('should accept infer_return_type without line and text, for the whole file', () => {
+        // Arrange
+        const input = {
+          operation: 'infer_return_type',
+          filePath: '/path/to/file.ts',
+        };
+
+        // Act & Assert
+        expect(() => schema.parse(input)).not.toThrow();
+        expect(() => schema.parse({ ...input, line: 10 })).toThrow(
+          /text is required/,
+        );
+      });
+
+      it.each(['rename', 'extract_function', 'move_to_file'])(
+        'should accept %s without line, but not without text',
+        (operation) => {
+          // Arrange
+          const input = { operation, filePath: '/path/to/file.ts', name: 'a' };
+
+          // Act & Assert
+          expect(() => schema.parse({ ...input, text: 'b' })).not.toThrow();
+          expect(() => schema.parse({ ...input, line: 1 })).toThrow(
+            new RegExp(`text is required for ${operation}`),
+          );
+        },
+      );
+
+      it('should accept a block of lines for extract_function only', () => {
+        // Arrange
+        const block = { filePath: '/path/to/file.ts', line: 3, endLine: 9 };
+
+        // Act & Assert
+        expect(() =>
+          schema.parse({ ...block, operation: 'extract_function' }),
+        ).not.toThrow();
+        expect(() =>
+          schema.parse({ ...block, operation: 'extract_constant' }),
+        ).toThrow(/text is required for extract_constant/);
+        expect(() =>
+          schema.parse({
+            ...block,
+            line: undefined,
+            operation: 'extract_function',
+          }),
+        ).toThrow(/text is required for extract_function/);
+      });
+
       it('should accept infer_return_type even with extraneous name field', () => {
         // Arrange
         const input = {
@@ -315,6 +383,25 @@ describe('Grouped Tools Schema Validation', () => {
 
         // Act & Assert
         expect(() => schema.parse(input)).not.toThrow();
+      });
+
+      it('should hand includeHelpers on to the operation', () => {
+        // Arrange - the SDK drops any parameter that this shape leaves out
+        const registered = z.object(
+          toolInputShape(refactoringTool.inputSchema),
+        );
+
+        // Act
+        const parsed = registered.parse({
+          operation: 'move_to_file',
+          filePath: '/path/to/file.ts',
+          line: 1,
+          text: 'parseConfig',
+          includeHelpers: true,
+        });
+
+        // Assert
+        expect(parsed.includeHelpers).toBe(true);
       });
 
       it('should accept move_to_file without destinationPath', () => {
@@ -744,7 +831,7 @@ describe('Grouped Tools Schema Validation', () => {
         );
       });
 
-      it('should reject find_references without line', () => {
+      it('should accept find_references without line', () => {
         // Arrange
         const input = {
           operation: 'find_references',
@@ -753,10 +840,7 @@ describe('Grouped Tools Schema Validation', () => {
         };
 
         // Act & Assert
-        expect(() => schema.parse(input)).toThrow(z.ZodError);
-        expect(() => schema.parse(input)).toThrow(
-          /line is required for find_references/,
-        );
+        expect(() => schema.parse(input)).not.toThrow();
       });
 
       it('should reject find_references without text', () => {
@@ -905,6 +989,19 @@ describe('Grouped Tools Schema Validation', () => {
         expect(() => schema.parse(input)).toThrow(
           /entrypoints is required when deleteUnusedFiles: true/,
         );
+      });
+
+      it('should accept a preview of unused files without entrypoints', () => {
+        // Arrange
+        const input = {
+          operation: 'cleanup_codebase',
+          directory: '/path/to/src',
+          deleteUnusedFiles: true,
+          preview: true,
+        };
+
+        // Act & Assert
+        expect(() => schema.parse(input)).not.toThrow();
       });
 
       it('should reject a relative directory', () => {

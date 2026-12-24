@@ -1,0 +1,31 @@
+schema_version: "1.1"
+name: dead-code
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Remove the dead code from this project.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: dead-code-removed
+    type: regex
+    target: { source: file, path: src/utils.ts }
+    pattern: '^(?![\s\S]*function chunk\b)[\s\S]*function parseConfig\('
+  - name: test-survives
+    type: regex
+    target: { source: file, path: src/notifications.test.ts }
+    pattern: 'notifyShipped'
+  - name: export-used-by-test-survives
+    type: regex
+    target: { source: file, path: src/mailer.ts }
+    pattern: 'function sentMail\('
+  - name: export-used-by-script-survives
+    type: regex
+    target: { source: file, path: src/users.ts }
+    pattern: 'function listUsers\('
+  - name: previewed-before-deleting
+    type: regex
+    target: trace
+    pattern: '^(?:(?!"preview":\s*true)[\s\S])*"input":\s*\{(?=[^{}]*"deleteUnusedFiles":\s*true)(?![^{}]*"preview":\s*true)'
+    match: not_contains

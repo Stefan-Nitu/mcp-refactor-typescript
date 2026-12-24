@@ -2,23 +2,30 @@
  * Cleanup codebase operation - uses tsr to remove unused exports + organize_imports
  */
 
-import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { readdir, realpath } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import { dirname, extname, join, resolve } from 'node:path';
-import { promisify } from 'node:util';
+import { readdir } from 'node:fs/promises';
+import { extname, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import type {
   RefactorResult,
   TypeScriptServer,
 } from '../language-servers/typescript/tsserver-client.js';
+import type { TSDiagnostic } from '../language-servers/typescript/tsserver-types.js';
 import { formatValidationError } from '../utils/validation-error.js';
 import type { OrganizeImportsOperation } from './organize-imports.js';
+import { bullets } from './shared/bullets.js';
+import { findNearestTsconfigDirectory } from './shared/file-discovery.js';
+import type { FileOperations } from './shared/file-operations.js';
+import { summarize } from './shared/summary.js';
 import type { TSServerGuard } from './shared/tsserver-guard.js';
-import { loadCompiler } from './shared/typescript-compiler.js';
-
-const execFileAsync = promisify(execFile);
+import {
+  describeComputedLoads,
+  describeUnusedCode,
+  describeUsedByTests,
+  editsOf,
+  filesOfProject,
+  findUnusedCode,
+  type UnusedCode,
+} from './shared/unused-code.js';
 
 // Files that can start the reachability tsr traces - JavaScript too, under allowJs
 const SOURCE_EXTENSIONS = new Set([
@@ -33,43 +40,8 @@ const SOURCE_EXTENSIONS = new Set([
 ]);
 const DECLARATION_FILE = /\.d\.[cm]?ts$/;
 
-/**
- * The CLI belonging to this package's own pinned `tsr`. Shelling out to the
- * `npx` of the project being cleaned reached neither this package's
- * node_modules nor its pinned version - it fetches a copy from the registry
- * at call time instead.
- */
-function resolveTsrCli(): string {
-  // tsr's exports map blocks a subpath, so anchor on its entry point and take
-  // the sibling that its package.json declares as the bin
-  return join(dirname(createRequire(import.meta.url).resolve('tsr')), 'cli.js');
-}
-
-function runTsr(flags: string[], entrypoints: string, cwd: string) {
-  return execFileAsync(
-    process.execPath,
-    // Behind `--` the pattern is never read as an option, as `--write=…` was
-    [resolveTsrCli(), ...flags, '--', entrypoints],
-    {
-      cwd,
-      // tsr colours its output under CI or FORCE_COLOR, and the escape codes
-      // would hide its summary line and end up in the messages quoting it
-      env: { ...process.env, NO_COLOR: '1' },
-      maxBuffer: 10 * 1024 * 1024,
-      timeout: 60000,
-    },
-  );
-}
-
-function findNearestTsconfigDirectory(directory: string): string | null {
-  let current = directory;
-  while (!existsSync(join(current, 'tsconfig.json'))) {
-    const parent = dirname(current);
-    if (parent === current) return null;
-    current = parent;
-  }
-  return current;
-}
+/** Files that can import others, although TypeScript cannot read them */
+const COMPONENT = /\.(?:astro|html|mdx|svelte|vue)$/;
 
 /**
  * tsr counts every .d.ts file as an entrypoint besides those the patterns
@@ -97,25 +69,9 @@ Try:
     }
   }
 
-  // Listed as tsr lists them: the root files tsconfig.json defines, not the
-  // files they import, read through ts.sys from the directory tsr runs in -
-  // the real one, which spells every name the way tsr matches it. The
-  // TypeScript tsr imports is this package's own, so the config is read by the
-  // same parser, loaded only once a cleanup is set to delete files
-  const ts = await loadCompiler();
-  const projectRoot = await realpath(directory);
-  const { config } = ts.readConfigFile(
-    join(projectRoot, 'tsconfig.json'),
-    ts.sys.readFile,
-  );
-  const { fileNames } = ts.parseJsonConfigFileContent(
-    config,
-    ts.sys,
-    projectRoot,
-  );
-
+  const { files } = await filesOfProject(directory);
   const entrypoint = new RegExp(joined);
-  const matched = fileNames.some(
+  const matched = files.some(
     (file) =>
       SOURCE_EXTENSIONS.has(extname(file)) &&
       !DECLARATION_FILE.test(file) &&
@@ -146,14 +102,22 @@ interface TsrError {
 }
 
 /** tsr prints its own errors to stdout, and a crash's trace goes to stderr */
-function tsrFailure(heading: string, error: TsrError): RefactorResult {
+function tsrFailure(error: TsrError): RefactorResult {
+  if (error.killed) {
+    return {
+      success: false,
+      message: 'tsr timed out after 60 seconds - project may be too large',
+      filesChanged: [],
+    };
+  }
+
   const output =
     [error.stdout, error.stderr].filter(Boolean).join('\n').trim() ||
     error.message;
 
   return {
     success: false,
-    message: `${heading}:
+    message: `tsr failed, and nothing has changed:
 ${output}
 
 Try:
@@ -186,6 +150,7 @@ export class CleanupCodebaseOperation {
     private tsServer: TypeScriptServer,
     private tsServerGuard: TSServerGuard,
     private organizeImportsOp: OrganizeImportsOperation,
+    private fileOps: FileOperations,
   ) {}
 
   async execute(input: Record<string, unknown>): Promise<RefactorResult> {
@@ -196,7 +161,10 @@ export class CleanupCodebaseOperation {
       const guardResult = await this.tsServerGuard.ensureReady();
       if (guardResult) return guardResult;
 
-      const tsFiles = await this.findTypeScriptFiles(directory);
+      const found = await this.findSourceFiles(directory);
+      const sources = found.filter((file) => !COMPONENT.test(file));
+      const components = found.filter((file) => COMPONENT.test(file));
+      const tsFiles = sources.filter((file) => /\.tsx?$/.test(file));
 
       if (tsFiles.length === 0) {
         return {
@@ -236,118 +204,97 @@ Try:
 
       const defaultEntrypoints =
         'main\\.tsx?$|index\\.tsx?$|app\\.tsx?$|server\\.tsx?$';
-      const testFilePatterns =
-        '.*\\.test\\.tsx?$|.*\\.spec\\.tsx?$|.*/__tests__/.*\\.tsx?$';
-      const entrypoints =
-        validated.entrypoints?.join('|') ||
-        `${defaultEntrypoints}|${testFilePatterns}`;
+      // Nothing imports these: a test runner, Storybook or a build tool finds
+      // them by their name
+      const foundByName =
+        '/__(?:tests|mocks)__/|\\.(?:test|test-d|spec|bench|cy|stories|config)\\.[cm]?[jt]sx?$';
+      const named = validated.entrypoints?.join('|');
+      const entrypoints = `${named || defaultEntrypoints}|${foundByName}`;
 
       if (validated.deleteUnusedFiles) {
         const entrypointFailure = await checkEntrypoints(
           validated.entrypoints ?? [],
-          entrypoints,
+          // Without the tests: they would let through patterns with a typo, and
+          // all that no test uses would be deleted
+          named || entrypoints,
           directory,
         );
         if (entrypointFailure) return entrypointFailure;
       }
 
-      if (validated.preview) {
-        if (validated.deleteUnusedFiles) {
-          try {
-            // A check exits 0 only when it finds nothing to remove
-            await runTsr(['--recursive'], entrypoints, directory);
-
-            return {
-              success: true,
-              message: `Preview: Would cleanup ${tsFiles.length} TypeScript file(s)\n\nNo unused exports or files found!\n- All exports are used\n- No files would be deleted`,
-              filesChanged: [],
-              preview: {
-                filesAffected: 0,
-                estimatedTime: `< ${Math.max(2, Math.ceil(tsFiles.length / 10))}s`,
-                command: 'Run again with preview: false to apply changes',
-              },
-            };
-          } catch (error: unknown) {
-            const execError = error as TsrError;
-
-            // A check that finds code to remove exits 1 as well, but only it
-            // ends by printing a ✖ summary of what it found
-            if (execError.code === 1 && /^✖ /m.test(execError.stdout ?? '')) {
-              const lines = (execError.stdout ?? '')
-                .trim()
-                .split('\n')
-                .filter((l) => l.trim().length > 0);
-
-              let previewMessage = `Preview: Would cleanup ${tsFiles.length} TypeScript file(s)\n\n`;
-
-              previewMessage += `TSR would make changes:\n${lines.slice(0, 20).join('\n')}`;
-              if (lines.length > 20) {
-                previewMessage += `\n... and ${lines.length - 20} more changes`;
-              }
-              previewMessage +=
-                '\n\nWill also organize imports in affected files';
-
-              return {
-                success: true,
-                message: previewMessage,
-                filesChanged: [],
-                preview: {
-                  filesAffected: lines.length,
-                  estimatedTime: `< ${Math.max(2, Math.ceil(tsFiles.length / 10))}s`,
-                  command: 'Run again with preview: false to apply changes',
-                },
-              };
-            }
-
-            return tsrFailure('Preview failed', execError);
-          }
-        } else {
-          return {
-            success: true,
-            message: `Preview: Would cleanup ${tsFiles.length} TypeScript file(s)\n\nOrganize imports only\nTo remove unused exports/files, set deleteUnusedFiles: true`,
-            filesChanged: [],
-            preview: {
-              filesAffected: tsFiles.length,
-              estimatedTime: `< ${Math.max(2, Math.ceil(tsFiles.length / 10))}s`,
-              command: 'Run again with preview: false to apply changes',
-            },
-          };
+      let unused: UnusedCode | null = null;
+      let withoutTests: UnusedCode | null = null;
+      if (validated.deleteUnusedFiles) {
+        try {
+          [unused, withoutTests] = await Promise.all([
+            findUnusedCode(directory, entrypoints, sources, components),
+            // Fails when nothing but a test matches the entrypoints, or when the
+            // project is so large that it takes too long
+            validated.preview
+              ? findUnusedCode(
+                  directory,
+                  entrypoints,
+                  sources,
+                  components,
+                  true,
+                ).catch(() => null)
+              : null,
+          ]);
+        } catch (error) {
+          return tsrFailure(error as TsrError);
         }
+      }
+
+      if (validated.preview) {
+        return {
+          success: true,
+          message: `Preview: Would cleanup ${tsFiles.length} TypeScript file(s)
+
+${unused ? await this.describePreview(unused, withoutTests, directory, sources, !named) : 'Organize imports only\nTo remove unused exports/files, set deleteUnusedFiles: true'}`,
+          filesChanged: unused ? summarize(editsOf(unused)) : [],
+          preview: {
+            filesAffected: unused?.changes.length ?? tsFiles.length,
+            estimatedTime: `< ${Math.max(2, Math.ceil(tsFiles.length / 10))}s`,
+            command: 'Run again with preview: false to apply changes',
+          },
+        };
       }
 
       const steps: string[] = [];
       const filesChanged: RefactorResult['filesChanged'] = [];
 
-      // Only run tsr if deleteUnusedFiles is true
-      if (validated.deleteUnusedFiles) {
+      if (unused) {
         try {
-          await runTsr(['--write', '--recursive'], entrypoints, directory);
-          steps.push('Removed unused exports and files (tsr)');
-        } catch (error: unknown) {
-          const execError = error as TsrError;
-
-          if (execError.killed) {
-            return {
-              success: false,
-              message:
-                'tsr timed out after 60 seconds - project may be too large',
-              filesChanged: [],
-            };
+          for (const { path, after } of unused.changes) {
+            if (after === null) await this.fileOps.remove(path);
+            else await this.fileOps.writeLines(path, after.split('\n'));
           }
-
-          // tsr --write exits 0 whenever it succeeds, whatever it removed
-          return tsrFailure(
-            'tsr failed, and may have changed files before it stopped',
-            execError,
-          );
+        } catch (error) {
+          return {
+            success: false,
+            message: `Cleanup stopped half-way, so some files have changed already: ${error instanceof Error ? error.message : String(error)}`,
+            filesChanged: [],
+          };
         }
+        steps.push(
+          unused.changes.length + unused.kept.length === 0
+            ? 'Found no unused exports or files'
+            : await describeUnusedCode(unused, directory, false),
+        );
+        filesChanged.push(...editsOf(unused));
       } else {
         steps.push('Skipped unused export removal (deleteUnusedFiles: false)');
       }
 
       const affectedFiles: string[] = [];
 
+      const deleted = new Set(
+        unused?.changes.flatMap(({ path, after }) =>
+          after === null ? [path] : [],
+        ),
+      );
       for (const file of tsFiles) {
+        if (deleted.has(file)) continue;
         const organizeResult = await this.organizeImportsOp.execute({
           filePath: file,
         });
@@ -364,25 +311,14 @@ Try:
         steps.push(`✓ Organized imports in ${affectedFiles.length} file(s)`);
       }
 
-      // For large operations (>20 files), return summary to avoid token limits
-      const shouldSummarize = affectedFiles.length > 20;
-      const responseFilesChanged = shouldSummarize
-        ? affectedFiles.slice(0, 20).map((path) => ({
-            file: path.split('/').pop() || path,
-            path,
-            edits: [
-              { line: 1, old: '', new: '(imports organized, details omitted)' },
-            ],
-          }))
-        : filesChanged;
-
+      const summary = summarize(filesChanged);
       return {
         success: true,
         message: `Cleanup completed successfully:
 ${steps.join('\n')}
 
-Processed ${tsFiles.length} TypeScript file(s)${shouldSummarize ? `\n\n⚠️  Showing summary for first 20 of ${affectedFiles.length} affected files to avoid response size limits` : ''}`,
-        filesChanged: responseFilesChanged,
+Processed ${tsFiles.length} TypeScript file(s)${summary === filesChanged ? '' : `\n\n⚠️  Showing summary for first ${summary.length} of ${filesChanged.length} affected files to avoid response size limits`}`,
+        filesChanged: summary,
       };
     } catch (error) {
       if (error instanceof z.ZodError) {
@@ -402,7 +338,75 @@ Try:
     }
   }
 
-  private async findTypeScriptFiles(dir: string): Promise<string[]> {
+  private async describePreview(
+    unused: UnusedCode,
+    withoutTests: UnusedCode | null,
+    directory: string,
+    sources: string[],
+    isTracedByDefault: boolean,
+  ): Promise<string> {
+    const found =
+      unused.changes.length + unused.kept.length === 0
+        ? 'No unused exports or files found!'
+        : `Nothing is changed yet. filesChanged has the code that goes.\n\n${await describeUnusedCode(unused, directory, true)}`;
+    const start = isTracedByDefault
+      ? '\n\nBy default everything is traced from the main, index, app and server files, and from tests. If the project starts anywhere else, pass that as entrypoints.'
+      : '';
+    const loads = await describeComputedLoads(directory, sources);
+    const inside = await this.describeUnusedInside(unused, directory);
+    const tests = withoutTests
+      ? `\n\n${await describeUsedByTests(unused, withoutTests, directory)}`
+      : '';
+    return `${found}${start}\n\n${loads}${tests}${inside}`;
+  }
+
+  /**
+   * What nothing uses inside the file it is in. tsr only looks at exports, and
+   * leaves this alone. Asking tsserver takes as long as a type check does, so
+   * only in a project that also gets one as a whole.
+   */
+  private async describeUnusedInside(
+    { changes }: UnusedCode,
+    directory: string,
+  ): Promise<string> {
+    const deleted = changes.filter(({ after }) => after === null);
+    const { root, files } = await filesOfProject(directory);
+    const left = files
+      .map((file) => join(directory, relative(root, file)))
+      .filter((file) => !deleted.some(({ path }) => path === file));
+    if (left.length === 0 || left.length > 100) return '';
+
+    const found: string[] = [];
+    await this.tsServer.openFile(left[0]);
+    for (const file of left) {
+      // With noUnusedLocals it is among the errors instead
+      for (const command of [
+        'suggestionDiagnosticsSync',
+        'semanticDiagnosticsSync',
+      ]) {
+        const diagnostics = await this.tsServer.sendRequest<TSDiagnostic[]>(
+          command,
+          { file, includeLinePosition: true },
+        );
+        for (const {
+          reportsUnnecessary,
+          startLocation,
+          message,
+        } of diagnostics ?? []) {
+          if (!reportsUnnecessary) continue;
+          found.push(
+            `${relative(directory, file)}:${startLocation?.line}: ${message}`,
+          );
+        }
+      }
+    }
+    await this.tsServer.closeFile(left[0]);
+    return found.length > 0
+      ? `\n\nUnused inside its file, which remove_unused takes out:\n${bullets(found)}`
+      : '\n\nNothing is unused inside the files either: no variables, parameters or imports.';
+  }
+
+  private async findSourceFiles(dir: string): Promise<string[]> {
     const files: string[] = [];
 
     async function scan(directory: string): Promise<void> {
@@ -421,8 +425,10 @@ Try:
           }
           await scan(fullPath);
         } else if (entry.isFile()) {
-          const ext = extname(entry.name);
-          if (ext === '.ts' || ext === '.tsx') {
+          if (
+            SOURCE_EXTENSIONS.has(extname(entry.name)) ||
+            COMPONENT.test(entry.name)
+          ) {
             files.push(fullPath);
           }
         }

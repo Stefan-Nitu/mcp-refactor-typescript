@@ -39,6 +39,7 @@
     "test:integration": "bun test --timeout 30000 .integration.test.ts .e2e.test.ts",
     "test:fresh-install": "node scripts/fresh-install-smoke-test.mjs",
     "test:watch": "bun test --watch --concurrency 1 src/",
+    "evals": "bash evals/run.sh",
     "lint": "biome check",
     "lint:fix": "biome check --write",
     "typecheck": "tsc --noEmit",

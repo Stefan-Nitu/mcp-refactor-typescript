@@ -1,6 +1,6 @@
+import type { CompilerOptions } from 'typescript';
 import type { TypeScriptServer } from '../../language-servers/typescript/tsserver-client.js';
-import { logger } from '../../utils/logger.js';
-import { loadCompiler } from './typescript-compiler.js';
+import { readCompilerOptions } from './compiler-options.js';
 
 export class ModuleSpecifierPreference {
   constructor(private tsServer: TypeScriptServer) {}
@@ -20,18 +20,18 @@ export class ModuleSpecifierPreference {
    * extension at all. Overlapping moves across packages could still race.
    */
   async configureForFile(filePath: string): Promise<void> {
+    const { allowImportingTsExtensions } = await this.compilerOptions(filePath);
     await this.tsServer.sendRequest('configure', {
       preferences: {
-        importModuleSpecifierEnding: await this.resolveEnding(filePath),
+        importModuleSpecifierEnding: allowImportingTsExtensions ? 'js' : 'auto',
       },
     });
   }
 
-  private async resolveEnding(filePath: string): Promise<'js' | 'auto'> {
+  /** What tsconfig.json sets for `filePath`, or nothing when it has none */
+  async compilerOptions(filePath: string): Promise<CompilerOptions> {
     const configPath = await this.findConfigFile(filePath);
-    if (!configPath) return 'auto';
-
-    return (await this.allowsTsExtensions(configPath)) ? 'js' : 'auto';
+    return configPath ? readCompilerOptions(configPath) : {};
   }
 
   private async findConfigFile(filePath: string): Promise<string | undefined> {
@@ -46,36 +46,5 @@ export class ModuleSpecifierPreference {
     return info?.configFileName?.endsWith('.json')
       ? info.configFileName
       : undefined;
-  }
-
-  /**
-   * Left to the compiler rather than hand-parsed: tsconfig.json is JSONC, and
-   * `extends` reaches through relative paths, directories, bare package names
-   * and arrays where the last entry wins. `readDirectory` is stubbed out
-   * because the `include` globs would walk the whole project to answer this.
-   */
-  private async allowsTsExtensions(configPath: string): Promise<boolean> {
-    try {
-      // Megabytes of compiler for one boolean, loaded only once a move needs
-      // it. Our own copy rather than the project's is deliberate: it reads
-      // only allowImportingTsExtensions, stable since 5.0. Anything
-      // version-sensitive would have to resolve the project's TypeScript the
-      // way resolve-tsserver-path does
-      const ts = await loadCompiler();
-      const parsed = ts.getParsedCommandLineOfConfigFile(
-        configPath,
-        undefined,
-        {
-          ...ts.sys,
-          readDirectory: () => [],
-          onUnRecoverableConfigFileDiagnostic: () => {},
-        },
-      );
-
-      return parsed?.options.allowImportingTsExtensions === true;
-    } catch (error) {
-      logger.debug({ err: error, configPath }, 'Could not read tsconfig');
-      return false;
-    }
   }
 }

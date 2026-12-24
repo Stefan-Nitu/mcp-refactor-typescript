@@ -9,6 +9,7 @@ import { formatValidationError } from '../utils/validation-error.js';
 import type { FixAllOperation } from './fix-all.js';
 import type { MoveFileOperation } from './move-file.js';
 import type { OrganizeImportsOperation } from './organize-imports.js';
+import { describeOldNames } from './shared/file-mover.js';
 import type { TSServerGuard } from './shared/tsserver-guard.js';
 
 const refactorModuleSchema = z.object({
@@ -109,10 +110,14 @@ Next steps: organize imports, fix errors`,
         }
       }
 
+      const oldNames = await describeOldNames([
+        { source: sourcePath, destination: destinationPath },
+      ]);
+
       return {
         success: true,
         message: `Refactored module successfully:
-${steps.join('\n')}`,
+${steps.join('\n')}${oldNames}`,
         filesChanged: allFilesChanged,
       };
     } catch (error) {

@@ -253,6 +253,35 @@ describe('api', () => {
     expect(testFileContent).not.toContain("vi.mock('./api.js');");
   });
 
+  it('should find a test outside tsconfig.json that imports the folder of an index', async () => {
+    // Arrange - nothing in the test says index
+    const indexPath = join(testDir, 'src', 'services', 'index.ts');
+    const testPath = join(testDir, 'test', 'services.test.ts');
+    await mkdir(dirname(indexPath), { recursive: true });
+    await mkdir(dirname(testPath), { recursive: true });
+    await writeFile(indexPath, 'export const send = 1;\n', 'utf-8');
+    await writeFile(
+      join(testDir, 'src', 'main.ts'),
+      "import { send } from './services/index.js';\nsend;\n",
+      'utf-8',
+    );
+    await writeFile(
+      testPath,
+      "import { send } from '../src/services/';\nsend;\n",
+      'utf-8',
+    );
+
+    // Act
+    const { filesChanged } = await operation!.execute({
+      sourcePath: indexPath,
+      destinationPath: join(testDir, 'src', 'api', 'index.ts'),
+    });
+
+    // Assert
+    expect(filesChanged.map(({ path }) => path)).toContain(testPath);
+    expect(await readFile(testPath, 'utf-8')).toContain('../src/api');
+  });
+
   it('should handle consecutive moves of the same file', async () => {
     // Arrange
     const dataPath = join(testDir, 'src', 'data.ts');
@@ -364,6 +393,45 @@ export const rule = (): Result => ({ ok: true });`,
       }
     });
   }
+
+  it.each([
+    ['the first tsserver', async () => {}],
+    [
+      'the one after a restart',
+      async (server: TypeScriptServer) => {
+        await server.stop();
+        await server.start(testDir);
+      },
+    ],
+  ])(
+    'should keep the .ts extension in a test that tsconfig.json leaves out, with %s',
+    async (_, prepare) => {
+      // Arrange
+      const sourcePath = join(testDir, 'src', 'plan.ts');
+      const testPath = join(testDir, 'tests', 'plan.test.ts');
+      await mkdir(join(testDir, 'tests'), { recursive: true });
+      await writeFile(sourcePath, 'export function plan() {}\n', 'utf-8');
+      await writeFile(
+        testPath,
+        "import { plan } from '../src/plan.ts';\nplan();\n",
+        'utf-8',
+      );
+
+      await prepare(testServer!);
+
+      // Act
+      const response = await operation!.execute({
+        sourcePath,
+        destinationPath: join(testDir, 'src', 'lib', 'plan.ts'),
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await readFile(testPath, 'utf-8')).toBe(
+        "import { plan } from '../src/lib/plan.ts';\nplan();\n",
+      );
+    },
+  );
 
   it('should explain the missing parameter instead of dumping raw Zod output', async () => {
     // Act

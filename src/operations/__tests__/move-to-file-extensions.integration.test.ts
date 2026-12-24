@@ -125,6 +125,33 @@ export function caller() {
     const sourceContent = await readFile(sourcePath, 'utf-8');
     expect(sourceContent).toMatch(/from ['"]\.\/extracted\.ts['"]/);
   });
+
+  it('should keep the .ts extension in a test that tsconfig.json leaves out', async () => {
+    // Arrange - tsserver does not apply the options of tsconfig.json to it
+    const sourcePath = join(testDir, 'src', 'plan.ts');
+    const testPath = join(testDir, 'tests', 'plan.test.ts');
+    await mkdir(join(testDir, 'tests'), { recursive: true });
+    await writeFile(sourcePath, 'export function plan() {}\n', 'utf-8');
+    await writeFile(
+      testPath,
+      "import { plan } from '../src/plan.ts';\nplan();\n",
+      'utf-8',
+    );
+
+    // Act
+    const response = await operation!.execute({
+      filePath: sourcePath,
+      line: 1,
+      text: 'plan',
+      destinationPath: join(testDir, 'src', 'roadmap.ts'),
+    });
+
+    // Assert
+    expect(response.success).toBe(true);
+    expect(await readFile(testPath, 'utf-8')).toMatch(
+      /from ['"]\.\.\/src\/roadmap\.ts['"]/,
+    );
+  });
 });
 
 describe('moveToFile across packages with different tsconfigs', () => {

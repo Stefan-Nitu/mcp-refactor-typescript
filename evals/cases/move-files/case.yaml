@@ -1,0 +1,39 @@
+schema_version: "1.1"
+name: move-files
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Move src/money.ts, src/pricing.ts and src/checkout.ts into a new folder src/billing.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: money-moved
+    type: regex
+    target: { source: file, path: src/billing/money.ts }
+    pattern: 'function formatPrice\('
+  - name: pricing-moved
+    type: regex
+    target: { source: file, path: src/billing/pricing.ts }
+    pattern: '^(?=[\s\S]*from [''"]\.\./orders)(?=[\s\S]*function summarize\()'
+  - name: checkout-moved
+    type: regex
+    target: { source: file, path: src/billing/checkout.ts }
+    pattern: '^(?=[\s\S]*from [''"]\.\./users)(?=[\s\S]*function checkout\()'
+  - name: source-imports-updated
+    type: regex
+    target: { source: file, path: src/routes/cart.ts }
+    pattern: '^(?=[\s\S]*from [''"]\.\./billing/checkout)(?=[\s\S]*from [''"]\.\./billing/money)'
+  - name: re-export-updated
+    type: regex
+    target: { source: file, path: src/format.ts }
+    pattern: 'formatPrice as price \} from [''"]\./billing/money'
+  - name: test-import-updated
+    type: regex
+    target: { source: file, path: tests/money.test.ts }
+    pattern: 'from [''"]\.\./src/billing/money'
+  - name: used-server
+    type: regex
+    target: trace
+    pattern: '"name":"mcp__plugin_refactor-evals_refactor__'
+    arm: with-only

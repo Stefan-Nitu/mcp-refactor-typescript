@@ -1,0 +1,35 @@
+schema_version: "1.1"
+name: rename-file
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Rename src/mailer.ts to src/email-client.ts.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: file-moved
+    type: regex
+    target: { source: file, path: src/email-client.ts }
+    pattern: 'function sendMail\('
+  - name: source-import-updated
+    type: regex
+    target: { source: file, path: src/notifications.ts }
+    pattern: '^(?![\s\S]*/mailer)[\s\S]*from [''"]\./email-client'
+  - name: source-mock-updated
+    type: regex
+    target: { source: file, path: src/notifications.test.ts }
+    pattern: '^(?![\s\S]*/mailer)[\s\S]*vi\.mock\([''"]\./email-client'
+  - name: test-import-updated
+    type: regex
+    target: { source: file, path: tests/delivery.test.ts }
+    pattern: '^(?![\s\S]*/mailer)[\s\S]*from [''"]\.\./src/email-client'
+  - name: test-mock-updated
+    type: regex
+    target: { source: file, path: tests/signup.test.ts }
+    pattern: '^(?![\s\S]*/mailer)[\s\S]*vi\.mock\([''"]\.\./src/email-client'
+  - name: used-server
+    type: regex
+    target: trace
+    pattern: '"name":"mcp__plugin_refactor-evals_refactor__'
+    arm: with-only

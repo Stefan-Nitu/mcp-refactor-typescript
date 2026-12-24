@@ -78,7 +78,7 @@ Input is checked in three places, and the first failure ends the call.
      "tool": "workspace",
      "operation": "find_references",
      "status": "error",
-     "message": "Invalid input:\n  • line is required for find_references\n\nCheck the input parameters and try again",
+     "message": "Invalid input:\n  • text is required for find_references\n\nCheck the input parameters and try again",
      "data": { "filesChanged": [] }
    }
    ```
@@ -109,8 +109,9 @@ A call that passes validation can still fail:
   `deleteUnusedFiles`, it also fails when `directory` is not the project root (the
   message names the nearest directory with a `tsconfig.json`), when an entrypoint is not
   a valid regular expression, when the entrypoints match no source file that
-  `tsconfig.json` includes, or when tsr fails: its output is quoted, and a real run
-  says tsr may have changed files before it stopped. tsr running past its 60-second
+  `tsconfig.json` includes, or when tsr fails: its output is quoted, and nothing has
+  changed. When a file cannot be written, the message says that others have already
+  changed. tsr running past its 60-second
   timeout fails too.
 
 Results that change nothing are successes: `No references found`,
@@ -121,16 +122,22 @@ A `fix_all` that reaches its limit of 10 rounds succeeds with what it applied, a
 message says `stopped after 10 round(s) with fixable errors left; run fix_all again`.
 `remove_unused` and `fix_all` name each unused declaration they kept because its
 initializer or its assignments may have side effects: `Kept 1 unused declaration whose
-initializer may have side effects: server (line 4)`. When nothing else was left to
-change, the message starts `No unused code to remove` or `No auto-fixable errors
-found`.
+initializer may have side effects: server (line 4)`. They name each unused parameter they
+kept as well: `Kept 1 unused parameter that callers may still pass: request (line 1)`. When
+nothing else was left to change, the message starts `No unused code to remove` or `No
+auto-fixable errors found`.
 
 `batch_move_files` succeeds when at least one file moved, and its message lists the
 files that failed (`Moved 2 file(s), 1 failed: …`). It fails only when no file moved.
 
-`rename` and the file moves add a warning to a successful message when TypeScript was
-still indexing or file discovery timed out. The result may then be incomplete, and
-running the operation again is the fix.
+`rename`, `move_to_file` and the file moves add a warning to a successful message when
+TypeScript was still indexing or file discovery timed out. The result may then be
+incomplete, and running the operation again is the fix.
+
+`move_to_file` also warns about lines that load the old file and may need the moved
+symbol from the new one, such as a dynamic import whose result is passed on. The message
+gives the path, line and code of each. Running it again does not help: they have to be
+checked by hand.
 
 ### Partial writes
 
@@ -138,8 +145,8 @@ running the operation again is the fix.
 failure while reading or computing leaves all files untouched. A failure while writing
 is not rolled back. The file moves, the extract operations and `infer_return_type`
 write each file as soon as it is computed, so a failure part-way can leave earlier
-files written. So can `cleanup_codebase`: tsr writes and deletes files one at a time,
-and the import sweep writes each file as it organizes it.
+files written. So can `cleanup_codebase`: it writes and deletes files one at a time once
+tsr has finished, and the import sweep writes each file as it organizes it.
 
 ## tsserver failures
 

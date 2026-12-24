@@ -1,0 +1,31 @@
+schema_version: "1.1"
+name: move-symbol
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Move parseConfig out of src/utils.ts into src/config.ts.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: function-moved
+    type: regex
+    target: { source: file, path: src/config.ts }
+    pattern: 'export function parseConfig\('
+  - name: source-import-updated
+    type: regex
+    target: { source: file, path: src/index.ts }
+    pattern: 'import \{[^}]*\bparseConfig\b[^}]*\} from [''\"]\./config(\.[jt]s)?[''\"]'
+  - name: test-import-updated
+    type: regex
+    target: { source: file, path: tests/startup.test.ts }
+    pattern: 'import \{[^}]*\bparseConfig\b[^}]*\} from [''\"]\.\./src/config(\.[jt]s)?[''\"]'
+  - name: script-import-updated
+    type: regex
+    target: { source: file, path: scripts/backfill.ts }
+    pattern: 'import \{[^}]*\bparseConfig\b[^}]*\} from [''\"]\.\./src/config(\.[jt]s)?[''\"]'
+  - name: used-server
+    type: regex
+    target: trace
+    pattern: '"name":"mcp__plugin_refactor-evals_refactor__'
+    arm: with-only

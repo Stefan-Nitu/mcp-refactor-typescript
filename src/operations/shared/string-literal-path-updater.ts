@@ -6,6 +6,15 @@
 
 import { dirname, relative } from 'node:path';
 
+// Without .js, './service' may just as well be a link or a folder, so it only
+// counts as a module where one of these calls expects it
+const MODULE_CALL =
+  /\b(?:import|require|(?:jest|mock|require|vi|vitest)\.\w+)\s*(?:<(?:[^()]|\([^()]*\))*>)?\(\s*$/;
+
+function withoutExtension(path: string): string {
+  return path.replace(/\.[cm]?[jt]sx?$/, '');
+}
+
 export class StringLiteralPathUpdater {
   findMockPathUpdates(
     fileContent: string,
@@ -45,13 +54,30 @@ export class StringLiteralPathUpdater {
 
       while ((match = regex.exec(line))) {
         const quotedPath = match[2];
+        const quotedModule = withoutExtension(quotedPath);
+        let updatedPath: string | null = null;
 
         if (quotedPath === oldRelativePath) {
+          updatedPath = newRelativePath;
+        } else if (quotedModule === withoutExtension(oldRelativePath)) {
+          // The call can be on an earlier line than its argument
+          const before = [
+            ...lines.slice(0, lineIndex),
+            line.slice(0, match.index),
+          ].join('\n');
+          if (MODULE_CALL.test(before)) {
+            updatedPath =
+              withoutExtension(newRelativePath) +
+              quotedPath.slice(quotedModule.length);
+          }
+        }
+
+        if (updatedPath) {
           updates.push({
             line: lineIndex + 1,
             column: match.index + 1 + 1,
             old: quotedPath,
-            new: newRelativePath,
+            new: updatedPath,
           });
         }
       }

@@ -7,11 +7,20 @@
  * - Responds correctly to JSON-RPC requests
  * - Handles stdin close gracefully (prevents zombie processes)
  * - Handles SIGTERM and SIGINT signals gracefully
+ * - Exits even when nobody reads what it writes
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { type ChildProcess, spawn } from 'node:child_process';
-import { resolve } from 'node:path';
+import {
+  type ChildProcess,
+  type ChildProcessWithoutNullStreams,
+  spawn,
+} from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { groupedTools } from '../tools/grouped-tools.js';
 
 describe('MCP Protocol Contract', () => {
@@ -367,6 +376,68 @@ describe('MCP Protocol Contract', () => {
     expect(toolList?.result?.tools).toHaveLength(groupedTools.length);
   });
 
+  // Indentation is half of a long answer, and all of it ends up in the context
+  // of the model
+  it('should answer a tool call without indenting the JSON', async () => {
+    // Arrange
+    const serverPath = resolve(__dirname, '../../dist/index.js');
+    server = spawn('node', [serverPath], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    server.stdout?.on('data', (data) => {
+      stdoutData.push(data.toString());
+    });
+
+    const messages = [
+      {
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'test-client', version: '1.0.0' },
+        },
+      },
+      { method: 'notifications/initialized' },
+      {
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'workspace',
+          arguments: {
+            operation: 'find_references',
+            filePath: join(__dirname, 'missing.ts'),
+            text: 'a',
+          },
+        },
+      },
+    ];
+
+    // Act
+    for (const message of messages) {
+      server.stdin?.write(
+        `${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`,
+      );
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+
+    // Assert
+    const { text } = stdoutData
+      .join('')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .find((response) => response.id === 2).result.content[0];
+
+    expect(JSON.parse(text)).toMatchObject({
+      operation: 'find_references',
+      status: 'error',
+    });
+    expect(text).not.toContain('\n');
+  });
+
   it('should handle SIGTERM and exit gracefully within 5 seconds', async () => {
     // Arrange
     const serverPath = resolve(__dirname, '../../dist/index.js');
@@ -429,6 +500,139 @@ describe('MCP Protocol Contract', () => {
 
     const exitCode = await Promise.race([exitPromise, timeout]);
     expect(exitCode).toBe(0);
+  });
+
+  describe('when nobody reads what it writes', () => {
+    let directory: string;
+
+    beforeEach(async () => {
+      directory = await mkdtemp(join(tmpdir(), 'mcp-shutdown-'));
+      const lib = join(directory, 'node_modules/typescript/lib');
+      await mkdir(lib, { recursive: true });
+      await writeFile(join(directory, 'a.ts'), '');
+      // Plays tsserver, which by itself stops too fast for anything to happen
+      // meanwhile. With NOISE it writes more than fits in the pipe of the log
+      await writeFile(
+        join(lib, 'tsserver.js'),
+        `require('node:fs').writeFileSync('tsserver.pid', String(process.pid));
+if (process.env.NOISE) process.stderr.write('x'.repeat(1_000_000));
+process.on('SIGTERM', () => setTimeout(() => process.exit(0), 1000));
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { seq, command } = JSON.parse(line);
+  const body = JSON.stringify({ seq: 0, type: 'response', command, request_seq: seq, success: true });
+  process.stdout.write('Content-Length: ' + body.length + '\\r\\n\\r\\n' + body);
+});`,
+      );
+    });
+
+    afterEach(async () => {
+      server?.kill('SIGKILL');
+      await rm(directory, { recursive: true, force: true });
+    });
+
+    const request = `${JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-11-25',
+        capabilities: {},
+        clientInfo: { name: 'test-client', version: '1.0.0' },
+      },
+    })}\n`;
+
+    const start = (env: Record<string, string>) =>
+      spawn('node', [resolve(__dirname, '../../dist/index.js')], {
+        cwd: directory,
+        env: { ...process.env, ...env },
+      });
+
+    const hasLogged = (child: ChildProcessWithoutNullStreams, text: string) =>
+      new Promise<void>((resolve) => {
+        child.stderr.on('data', (data) => {
+          if (data.includes(text)) resolve();
+        });
+      });
+
+    const exitCodeOf = (child: ChildProcess) =>
+      Promise.race([
+        once(child, 'exit').then(([code]) => code),
+        sleep(5000, 'still running after 5 seconds'),
+      ]);
+
+    const isTsserverRunning = async () => {
+      const pid = await readFile(join(directory, 'tsserver.pid'), 'utf-8');
+      try {
+        return process.kill(Number(pid), 0);
+      } catch {
+        return false;
+      }
+    };
+
+    it('should exit when the reader of the log is gone', async () => {
+      // Arrange
+      const child = start({ LOG_LEVEL: 'info' });
+      server = child;
+      await hasLogged(child, 'Server started');
+
+      // Act - it goes away while the server waits for tsserver to stop
+      child.kill('SIGTERM');
+      await hasLogged(child, 'Shutting down');
+      child.stderr.destroy();
+
+      // Assert
+      expect(await exitCodeOf(child)).toBe(0);
+      expect(await isTsserverRunning()).toBe(false);
+    });
+
+    it('should answer requests and exit when nobody reads the log', async () => {
+      // Arrange
+      const child = start({ LOG_LEVEL: 'debug', NOISE: '1' });
+      server = child;
+
+      // Act
+      child.stdin.write(request);
+      const [answer] = await once(child.stdout, 'data');
+      child.stdin.end();
+
+      // Assert
+      expect(JSON.parse(answer).id).toBe(1);
+      expect(await exitCodeOf(child)).toBe(0);
+      expect(await isTsserverRunning()).toBe(false);
+    });
+
+    it('should exit when the reader of its answers is gone', async () => {
+      // Arrange
+      const child = start({ LOG_LEVEL: 'info' });
+      server = child;
+      await hasLogged(child, 'Server started');
+
+      // Act - the SDK then stops reading stdin, so its end goes unnoticed
+      child.stdout.destroy();
+      child.stdin.write(request);
+
+      // Assert
+      expect(await exitCodeOf(child)).toBe(0);
+      expect(await isTsserverRunning()).toBe(false);
+    });
+
+    it('should write its last log line before it exits', async () => {
+      // Arrange
+      const child = start({ LOG_LEVEL: 'info' });
+      server = child;
+      let log = '';
+      child.stderr.on('data', (data) => {
+        log += data;
+      });
+      await hasLogged(child, 'Server started');
+
+      // Act
+      child.kill('SIGTERM');
+      await once(child, 'close');
+
+      // Assert
+      expect(log).toContain('Cleanup completed successfully');
+    });
   });
 
   it('should not write to stdout before receiving any requests', async () => {

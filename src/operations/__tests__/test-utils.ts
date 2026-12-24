@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -27,6 +28,8 @@ export async function setupTestWorkspace(
   compilerOptions: Record<string, unknown> = {},
 ): Promise<void> {
   await mkdir(testDir, { recursive: true });
+  // Renames and moves search the whole git repository for the old name
+  execFileSync('git', ['init', '-q', testDir]);
 
   const tsconfig = {
     compilerOptions: {

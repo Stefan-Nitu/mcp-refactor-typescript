@@ -238,6 +238,39 @@ const total = add(3, 4);`,
     expect(response.message).toContain(`\n${ordersPath}:\n`);
   });
 
+  it('should find a default import under another name outside tsconfig.json', async () => {
+    // Arrange
+    const appPath = join(testDir, 'src', 'app.ts');
+    const outsidePath = join(testDir, 'test', 'boot.test.ts');
+    await mkdir(join(testDir, 'test'), { recursive: true });
+    await writeFile(
+      appPath,
+      'export default function createApp() {}\n',
+      'utf-8',
+    );
+    await writeFile(
+      join(testDir, 'src', 'main.ts'),
+      "import createApp from './app.js';\ncreateApp();\n",
+      'utf-8',
+    );
+    await writeFile(
+      outsidePath,
+      "import boot from '../src/app.js';\nboot();\n",
+      'utf-8',
+    );
+
+    // Act
+    const response = await operation!.execute({
+      filePath: appPath,
+      line: 1,
+      text: 'createApp',
+    });
+
+    // Assert
+    expect(response.success).toBe(true);
+    expect(response.message).toContain(`${outsidePath}:`);
+  });
+
   it('should explain the missing parameter instead of dumping raw Zod output', async () => {
     // Act
     const response = await operation!.execute({

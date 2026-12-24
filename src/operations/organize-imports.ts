@@ -9,7 +9,10 @@ import type {
 } from '../language-servers/typescript/tsserver-client.js';
 import type { TSOrganizeImportsResponse } from '../language-servers/typescript/tsserver-types.js';
 import { formatValidationError } from '../utils/validation-error.js';
-import type { EditApplicator } from './shared/edit-applicator.js';
+import {
+  type EditApplicator,
+  keepEmptyBraces,
+} from './shared/edit-applicator.js';
 import type { FileOperations } from './shared/file-operations.js';
 import type { FormatConfigurator } from './shared/format-configurator.js';
 import type { TSServerGuard } from './shared/tsserver-guard.js';
@@ -50,12 +53,19 @@ export class OrganizeImportsOperation {
         },
       });
 
-      if (
-        !result ||
-        result.length === 0 ||
-        !result[0]?.textChanges ||
-        result[0].textChanges.length === 0
-      ) {
+      const sortedChanges = this.editApplicator.sortEdits(
+        keepEmptyBraces(
+          originalLines.join('\n'),
+          result?.[0]?.textChanges ?? [],
+        ),
+      );
+      const updatedLines = this.editApplicator.applyEdits(
+        originalLines,
+        sortedChanges,
+      );
+
+      // tsserver also takes out imports that are in order, and puts them back
+      if (updatedLines.join('\n') === originalLines.join('\n')) {
         return {
           success: true,
           message: 'No import changes needed',
@@ -63,17 +73,10 @@ export class OrganizeImportsOperation {
         };
       }
 
-      const sortedChanges = this.editApplicator.sortEdits(
-        result[0].textChanges,
-      );
       const fileChanges = this.editApplicator.buildFileChanges(
         originalLines,
         sortedChanges,
         filePath,
-      );
-      const updatedLines = this.editApplicator.applyEdits(
-        originalLines,
-        sortedChanges,
       );
 
       if (validated.preview) {

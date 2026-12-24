@@ -7,7 +7,7 @@ import {
   expect,
   it,
 } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { TypeScriptServer } from '../../language-servers/typescript/tsserver-client.js';
 import type { RemoveUnusedOperation } from '../remove-unused.js';
@@ -188,6 +188,251 @@ export const used = 1;`,
     expect(response.message).not.toContain('invalid_type');
   });
 
+  it('should also remove what only the removed code used', async () => {
+    // Arrange
+    const filePath = join(testDir, 'src', 'chain.ts');
+    const source = `import { join } from 'node:path';
+
+const FEE = 1;
+
+interface Parcel {
+  weight: number;
+}
+
+function weightOf(parcel: Parcel): string {
+  return join(String(parcel.weight), String(FEE));
+}
+
+export function cost(): number {
+  const label = 'Cost';
+  return 2;
+}
+`;
+    await writeFile(filePath, source, 'utf-8');
+
+    // Act
+    const preview = await operation!.execute({ filePath, preview: true });
+    const textAfterPreview = await readFile(filePath, 'utf-8');
+    const response = await operation!.execute({ filePath });
+
+    // Assert
+    expect(textAfterPreview).toBe(source);
+    expect(await readFile(filePath, 'utf-8')).toBe(
+      'export function cost(): number {\n  return 2;\n}\n',
+    );
+    expect(response.message).toBe('Removed 5 unused declaration(s)');
+    expect(preview.message).toBe(
+      'Preview: Would remove 5 unused declaration(s)',
+    );
+    expect(preview.filesChanged).toEqual(response.filesChanged);
+    expect(response.filesChanged[0].edits).toEqual([
+      { line: 14, column: 1, old: "  const label = 'Cost';\n", new: '' },
+      {
+        line: 1,
+        column: 1,
+        old: source.slice(0, source.indexOf('export function cost')),
+        new: '',
+      },
+    ]);
+  });
+
+  it('should keep the parameters that callers may still pass', async () => {
+    // Arrange - TypeScript sees every call of half, and none has digits
+    const filePath = join(testDir, 'src', 'parameters.ts');
+    const source = `declare const app: { use(handler: (...args: any[]) => void): void };
+interface Context {
+  params: string;
+  query: string;
+}
+
+export function GET(request: Request, { params, query }: Context) {
+  return params;
+}
+
+app.use((err, req, res, next) => {
+  res.end(err);
+});
+
+export class Store {
+  save(id: string, force: boolean) {
+    return id;
+  }
+}
+
+function half(value: number, digits?: number) {
+  return value / 2;
+}
+export const one = half(2);
+`;
+    await writeFile(filePath, source, 'utf-8');
+
+    // Act
+    const { message } = await operation!.execute({ filePath });
+
+    // Assert
+    expect(await readFile(filePath, 'utf-8')).toBe(
+      source
+        .replace('{ params, query }', '{ params }')
+        .replace(', digits?: number', ''),
+    );
+    expect(message).toContain(
+      'Kept 3 unused parameters that callers may still pass: request (line 7), next (line 11), force (line 16)',
+    );
+  });
+
+  it('should name the exports that no other file uses, which it leaves', async () => {
+    // Arrange - a script outside tsconfig.json uses the second one
+    const filePath = join(testDir, 'src', 'exports.ts');
+    const source =
+      'export const first = 1;\nexport function second() {}\nexport type Third = 1;\n';
+    await writeFile(filePath, source, 'utf-8');
+    const script = join(testDir, 'use.ts');
+    await writeFile(
+      script,
+      "import { second } from './src/exports.js';\nsecond();\n",
+      'utf-8',
+    );
+    const withExports = createRemoveUnusedOperation(testServer!, {
+      isForOneFile: true,
+    });
+
+    // Act
+    const some = await withExports.execute({ filePath });
+    await writeFile(
+      script,
+      "import { first, second, type Third } from './src/exports.js';\nconst t: Third = first;\nsecond();\n",
+      'utf-8',
+    );
+    const none = await withExports.execute({ filePath });
+    await rm(script);
+
+    // Assert
+    expect(some.message).toBe(
+      'No unused code found\n\nNo other file uses these exports, which stay:\n  • Line 1: first\n  • Line 3: Third',
+    );
+    expect(none.message).toBe(
+      'No unused code found\n\nEvery export declared here is used by another file.',
+    );
+    expect(await readFile(filePath, 'utf-8')).toBe(source);
+  });
+
+  it('should look at exports in a list and by default as well', async () => {
+    // Arrange - only a is used, and what comes from lib.ts is not declared here
+    const filePath = join(testDir, 'src', 'forms.ts');
+    await writeFile(join(testDir, 'src', 'lib.ts'), LIB_SOURCE, 'utf-8');
+    await writeFile(
+      filePath,
+      "const a = 1;\nconst b = 2;\nexport { a, b as c };\nexport { b } from './lib.js';\nexport default a + b;\n",
+      'utf-8',
+    );
+    const user = join(testDir, 'src', 'user.ts');
+    await writeFile(user, "import { a } from './forms.js';\na;\n", 'utf-8');
+    const withExports = createRemoveUnusedOperation(testServer!, {
+      isForOneFile: true,
+    });
+
+    // Act
+    const some = await withExports.execute({ filePath });
+    await writeFile(
+      user,
+      "import sum, { a, c } from './forms.js';\n[sum, a, c];\n",
+      'utf-8',
+    );
+    const none = await withExports.execute({ filePath });
+
+    // Assert
+    expect(some.message).toBe(
+      'No unused code found\n\nNo other file uses these exports, which stay:\n  • Line 3: c\n  • Line 5: default',
+    );
+    expect(none.message).toBe(
+      'No unused code found\n\nEvery export declared here is used by another file.',
+    );
+  });
+
+  it.each([
+    [
+      'use.ts',
+      {},
+      'No longer imported: ./lib.js. TypeScript left it out of the compiled code already, as nothing used it.',
+    ],
+    [
+      'use.js',
+      {},
+      'No longer imported: ./lib.js. Until now it was still loaded, so check that nothing relies on what it does then.',
+    ],
+    [
+      'use.ts',
+      { verbatimModuleSyntax: true },
+      'No longer imported: ./lib.js. Until now it was still loaded, so check that nothing relies on what it does then.',
+    ],
+  ])(
+    'should say what goes with an import in %s, with %j',
+    async (name, options, expected) => {
+      // Arrange - other.js is still imported, for its other name, and an import
+      // of types never loads anything
+      await setupModuleWorkspace(testDir, options);
+      await writeFile(join(testDir, 'src', 'lib.ts'), LIB_SOURCE, 'utf-8');
+      await writeFile(
+        join(testDir, 'src', 'other.ts'),
+        'export const used = 1;\nexport const unused = 2;\n',
+        'utf-8',
+      );
+      const filePath = join(testDir, 'src', name);
+      await writeFile(
+        filePath,
+        `${name === 'use.ts' ? "import type { B } from './types.js';\n" : ''}import { a } from './lib.js';
+import { unused, used } from './other.js';
+
+used;
+`,
+        'utf-8',
+      );
+
+      // Act
+      const { message } = await createRemoveUnusedOperation(testServer!, {
+        isForOneFile: true,
+      }).execute({ filePath });
+      await setupModuleWorkspace(testDir);
+
+      // Assert
+      expect(message).toContain(`\n\n${expected}`);
+    },
+  );
+
+  it('should leave no double blank lines where code was', async () => {
+    // Arrange
+    const filePath = join(testDir, 'src', 'gaps.ts');
+    await writeFile(
+      filePath,
+      `export const first = 1;
+
+const second = 2;
+
+export const third = 3;
+
+
+export const twoLinesAbove = 4;
+
+const last = 5;
+`,
+      'utf-8',
+    );
+
+    // Act
+    await operation!.execute({ filePath });
+
+    // Assert - the gap that was there before stays
+    expect(await readFile(filePath, 'utf-8')).toBe(
+      `export const first = 1;
+
+export const third = 3;
+
+
+export const twoLinesAbove = 4;
+`,
+    );
+  });
+
   it('should remove a lone unused import', async () => {
     // Arrange
     const filePath = await writeMain(
@@ -204,9 +449,9 @@ export const value = 42;
     // Assert
     expect(response.success).toBe(true);
     expect(response.message).toContain('Removed');
-    expect(await readFile(filePath, 'utf-8')).toBe(`
-export const value = 42;
-`);
+    expect(await readFile(filePath, 'utf-8')).toBe(
+      'export const value = 42;\n',
+    );
   });
 
   it('should remove a lone unused import along with an unused local', async () => {
@@ -227,11 +472,9 @@ export function run() {
 
     // Assert
     expect(response.success).toBe(true);
-    expect(await readFile(filePath, 'utf-8')).toBe(`
-export function run() {
-  return 1;
-}
-`);
+    expect(await readFile(filePath, 'utf-8')).toBe(
+      'export function run() {\n  return 1;\n}\n',
+    );
   });
 
   it('should remove only the unused name from a partly used import', async () => {
@@ -355,11 +598,7 @@ export class Poller {
     expect(response.message).toContain(
       'Kept 8 unused declarations whose initializers may have side effects: made (line 7), awaited (line 8), yielded (line 9), assigned (line 10), bumped (line 11), removed (line 12), tagged (line 13), timer (line 20)',
     );
-    expect(
-      await readFile(filePath, 'utf-8'),
-    ).toBe(`import { app } from './app.js';
-
-let counter = 0;
+    expect(await readFile(filePath, 'utf-8')).toBe(`let counter = 0;
 const registry: Record<string, number> = { a: 1 };
 
 export async function* run() {
@@ -443,6 +682,27 @@ export function start() {
     expect(await readFile(filePath, 'utf-8')).toBe(code);
   });
 
+  it('should give the line of a declaration that only removed code used', async () => {
+    // Arrange - helper goes first, and server is on line 5 before that
+    const code = `import { app } from './app.js';
+
+const helper = () => server;
+
+const server = app.listen(3000);
+export {};
+`;
+    const filePath = await writeMain(testDir, code);
+
+    // Act
+    const response = await operation!.execute({ filePath });
+
+    // Assert
+    expect(response.message).toContain('server (line 5)');
+    expect(await readFile(filePath, 'utf-8')).toBe(
+      code.replace('const helper = () => server;\n\n', ''),
+    );
+  });
+
   it('should keep the only statement of a file when its initializer may have side effects', async () => {
     // Arrange - deleting a file's only statement covers the whole file, and
     // tsserver places the end of that deletion past the final line break
@@ -496,11 +756,9 @@ export function run() {
     // Assert
     expect(response.success).toBe(true);
     expect(response.message).toBe('Removed 2 unused declaration(s)');
-    expect(await readFile(filePath, 'utf-8')).toBe(`
-export function run() {
-  return 1;
-}
-`);
+    expect(await readFile(filePath, 'utf-8')).toBe(
+      'export function run() {\n  return 1;\n}\n',
+    );
   });
 });
 
@@ -525,9 +783,10 @@ describe('removeUnused with noUnusedParameters', () => {
     // Arrange
     const filePath = await writeMain(
       strictDir,
-      `export function run(used: number, unused: number) {
+      `function run(used: number, unused?: number) {
   return used;
 }
+export const one = run(1);
 `,
     );
 
@@ -537,11 +796,10 @@ describe('removeUnused with noUnusedParameters', () => {
     // Assert
     expect(response.success).toBe(true);
     expect(response.message).toContain('Removed');
-    expect(
-      await readFile(filePath, 'utf-8'),
-    ).toBe(`export function run(used: number) {
+    expect(await readFile(filePath, 'utf-8')).toBe(`function run(used: number) {
   return used;
 }
+export const one = run(1);
 `);
   });
 });

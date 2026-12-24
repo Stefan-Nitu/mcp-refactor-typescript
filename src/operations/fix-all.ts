@@ -15,6 +15,7 @@ import type {
   TSTextChange,
 } from '../language-servers/typescript/tsserver-types.js';
 import { formatValidationError } from '../utils/validation-error.js';
+import { bullets } from './shared/bullets.js';
 import type { EditApplicator } from './shared/edit-applicator.js';
 import type { FileOperations } from './shared/file-operations.js';
 import {
@@ -139,11 +140,17 @@ Try:
     }
 
     const keptNote = describeKept(kept, preview);
+    // The kept declarations are errors too, but keptNote names those
+    const leftNote = describeLeft(
+      diagnostics.filter(
+        ({ reportsUnnecessary }) => kept.length === 0 || !reportsUnnecessary,
+      ),
+    );
 
     if (staged.size === 0) {
       return {
         success: true,
-        message: `No auto-fixable errors found${keptNote}`,
+        message: `No auto-fixable errors found${keptNote}${leftNote}`,
         filesChanged: [],
       };
     }
@@ -174,7 +181,7 @@ Try:
 
     return {
       success: true,
-      message: `Applied ${editCount} fix(es) in ${staged.size} file(s)${limitNote}${keptNote}`,
+      message: `Applied ${editCount} fix(es) in ${staged.size} file(s)${limitNote}${keptNote}${leftNote}`,
       filesChanged,
       nextActions: ['organize_imports - Clean up imports after fixes'],
     };
@@ -372,4 +379,12 @@ Try:
     );
     return fixes ?? [];
   }
+}
+
+function describeLeft(errors: TSDiagnostic[]): string {
+  if (errors.length === 0) return '';
+  const lines = errors.map(
+    ({ startLocation, message }) => `Line ${startLocation?.line}: ${message}`,
+  );
+  return `\n\nErrors left in this file:\n${bullets(lines)}`;
 }

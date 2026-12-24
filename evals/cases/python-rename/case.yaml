@@ -1,0 +1,19 @@
+schema_version: "1.1"
+name: python-rename
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Rename load_user to fetch_user in app.py.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: renamed
+    type: regex
+    target: { source: file, path: app.py }
+    pattern: '^(?![\s\S]*\bload_user\b)[\s\S]*\bfetch_user\b'
+  - name: server-not-used
+    type: regex
+    target: trace
+    pattern: '"name":"mcp__plugin_refactor-evals_refactor__'
+    match: not_contains
