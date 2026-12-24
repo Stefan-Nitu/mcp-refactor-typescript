@@ -231,7 +231,7 @@ vs Edit: under the folder of tsconfig.json, rename updates every reference (impo
 
 Not updated: other packages in a monorepo. The answer lists the lines that still have the old name, and the type errors the change caused, so no grep or tsc is needed afterwards.
 
-Left behind by move_to_file unless you pass includeHelpers: true: the types, constants and functions that only the moved code uses.
+move_to_file takes along the types, constants and functions that only the moved code uses, unless you pass includeHelpers: false.
 
 Use when: Renaming, extracting, or moving symbols between files, or adding return types. Always use this.`,
   annotations: {
@@ -297,7 +297,7 @@ Use when: Renaming, extracting, or moving symbols between files, or adding retur
         .boolean()
         .optional()
         .describe(
-          'For move_to_file: also move the types, constants and functions in the file that only the moved code uses. Without it they stay, exported where needed, and the new file imports them from the old one.',
+          'For move_to_file, which takes along the types, constants and functions that only the moved code uses, unless this is false. Then they stay, exported where needed, and the new file imports them from the old one.',
         ),
       preview: z
         .boolean()

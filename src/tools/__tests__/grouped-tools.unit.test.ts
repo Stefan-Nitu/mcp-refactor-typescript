@@ -29,6 +29,16 @@ describe('Grouped Tools Schema Validation', () => {
         expect(shape.includeHelpers.description).toContain('move_to_file');
       });
 
+      it('should say that move_to_file takes helpers along unless told not to', () => {
+        // Act & Assert
+        for (const text of [
+          refactoringTool.description,
+          shape.includeHelpers.description,
+        ]) {
+          expect(text).toMatch(/takes along .* unless .* false/i);
+        }
+      });
+
       it('should say each path parameter takes an absolute path', () => {
         // Act & Assert
         expect(shape.filePath.description).toMatch(/absolute path/i);
