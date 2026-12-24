@@ -30,6 +30,7 @@ import {
   createOrganizeImportsOperation,
   createRenameOperation,
   createTypeCheck,
+  forEveryFile,
 } from '../operation-factory.js';
 
 const testDir = createTestDir();
@@ -287,6 +288,24 @@ describe('TypeCheck', () => {
       expect(message).toEndWith(expected);
     },
   );
+
+  it('should close the files that it opened itself', async () => {
+    // Arrange - a whole folder closes each file when it is done with it
+    await files({
+      'shared.ts': 'export const x = 1;\nexport const y = 2;\n',
+      'a.ts': "import { y, x } from './shared.js';\nexport const a = x + y;\n",
+    });
+
+    // Act
+    const message = await messageOf(
+      (server) => forEveryFile(server, createOrganizeImportsOperation(server)),
+      { filePath: join(testDir, 'src') },
+    );
+
+    // Assert
+    expect(message).toContain('Type check: no errors in the changed file');
+    expect(server!['openFiles'].size).toBe(0);
+  });
 
   it('should only check the changed files of a large project', async () => {
     // Arrange

@@ -21,6 +21,8 @@ const isTypeScript = (file: string) => /\.[cm]?tsx?$/.test(file);
 export class TypeCheck {
   private readonly maxFiles: number;
   private readonly maxTime: number;
+  /** The files that were not open before the check */
+  private opened: string[] = [];
 
   /**
    * A project with more than `files` files only has the changed ones checked:
@@ -52,6 +54,11 @@ export class TypeCheck {
           // The files are written, so the operation is a success all the same
           logger.warn({ err: error }, 'Type check failed');
           return result;
+        } finally {
+          // Every operation stats the files that are open, and one that does a
+          // whole folder has closed them for that reason
+          if (this.opened.length > 0) this.tsServer.closeAll(this.opened);
+          this.opened = [];
         }
       },
     };
@@ -105,6 +112,7 @@ export class TypeCheck {
    */
   private async load(changed: string[], touched: string): Promise<string[]> {
     const open = changed.length > 0 ? changed : await neighbourOf(touched);
+    this.opened = open.filter((file) => !this.tsServer.isOpen(file));
     await this.tsServer.openAll(open);
     // Files that did not change can be open as a copy for the operation
     await this.tsServer.syncOpenFiles();

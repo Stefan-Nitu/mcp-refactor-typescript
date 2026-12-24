@@ -423,6 +423,16 @@ export class TypeScriptServer {
     }
   }
 
+  isOpen(filePath: string): boolean {
+    return this.openFiles.has(filePath);
+  }
+
+  /** Closes files in one request, for the reason openAll gives */
+  closeAll(filePaths: string[]): void {
+    this.send('updateOpen', { closedFiles: filePaths });
+    for (const filePath of filePaths) this.openFiles.delete(filePath);
+  }
+
   async closeFile(filePath: string): Promise<void> {
     this.send('close', { file: filePath });
     this.openFiles.delete(filePath);

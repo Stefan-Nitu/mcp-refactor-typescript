@@ -375,6 +375,7 @@ files, and in a project of up to 100 files also in the rest of it. It adds what 
 to the message. When files were only deleted, it asks for the project of a file next to
 them. After 5 seconds it stops, wherever it is: after a change to 1,000 files, tsserver
 can need longer than that to load the project again. The next call waits for that then.
+Files that were not open before are closed again.
 
 Old errors are not reported as new. When there are errors, and no more than 100 files
 changed, `TypeCheck` sends tsserver the text from before the call, which `FileOperations`

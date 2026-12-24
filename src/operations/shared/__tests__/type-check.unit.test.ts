@@ -14,6 +14,7 @@ function serverOf(version: string, fileNames: string[] = []): TypeScriptServer {
     semanticDiagnosticsSync: [error],
   };
   return {
+    isOpen: () => true,
     openAll: mock(),
     syncOpenFiles: mock(),
     openWithContent: mock(),
