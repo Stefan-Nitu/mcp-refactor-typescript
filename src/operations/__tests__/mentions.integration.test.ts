@@ -184,6 +184,25 @@ describe('the old name after a rename or move', () => {
     );
   });
 
+  it('should be left out when a file keeps its folder and its name', async () => {
+    // Arrange - only the extension changes, or nothing at all
+    await files({ 'src/mailer.js': users, 'src/stays.ts': users });
+
+    // Act
+    const renamed = await messageOf(createRenameFileOperation, {
+      sourcePath: path('src/mailer.js'),
+      name: 'mailer.ts',
+    });
+    const moved = await messageOf(createBatchMoveFilesOperation, {
+      files: [path('src/stays.ts')],
+      targetFolder: path('src'),
+    });
+
+    // Assert
+    expect(renamed).not.toContain('repository');
+    expect(moved).not.toContain('repository');
+  });
+
   it('should be left out for the index of a folder', async () => {
     // Arrange
     await files({ 'src/users/index.ts': users, 'docs.md': 'The index.\n' });

@@ -50,7 +50,8 @@ function isTaken(sourcePath: string, destinationPath: string): boolean {
  * Says where the repository still has the old names of moved files. One that
  * kept its name is looked for with as many folders as the new path does not end
  * with, and an `index` not at all: it is imported by its folder, and most
- * folders have one.
+ * folders have one. Neither is one that is still in its folder, with another
+ * extension.
  */
 export async function describeOldNames(
   moves: Array<{ source: string; destination: string }>,
@@ -61,6 +62,7 @@ export async function describeOldNames(
     const endOf = (path: string, folders: number) =>
       [...dirname(path).split(sep).slice(-folders), moduleName(path)].join('/');
     if (name !== moduleName(destination)) return [name];
+    if (dirname(source) === dirname(destination)) return [];
     let folders = 1;
     while (endOf(source, folders) === endOf(destination, folders)) folders++;
     return [endOf(source, folders)];
