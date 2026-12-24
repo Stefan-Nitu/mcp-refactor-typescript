@@ -6,6 +6,7 @@ import {
   describe,
   expect,
   it,
+  spyOn,
 } from 'bun:test';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -841,6 +842,35 @@ const result = oldName();`;
     expect(await readFile(outsidePath, 'utf-8')).toBe(
       "import { countItems } from '../src/api.js';\ncountItems();\n",
     );
+  });
+
+  it('should only open the tests that have the name of a symbol in an index file', async () => {
+    // Arrange - its folder can be imported in many ways, so any file may do that
+    const indexPath = join(testDir, 'src', 'index.ts');
+    const usesPath = join(testDir, 'test', 'uses.test.ts');
+    const otherPath = join(testDir, 'test', 'other.test.ts');
+    await mkdir(join(testDir, 'test'), { recursive: true });
+    await writeFile(indexPath, 'export function sumUp() {}\n', 'utf-8');
+    await writeFile(
+      usesPath,
+      "import { sumUp } from '../src/index.js';\nsumUp();\n",
+      'utf-8',
+    );
+    await writeFile(otherPath, "import '../src/index.js';\n", 'utf-8');
+    const openAll = spyOn(testServer!, 'openAll');
+
+    // Act
+    await operation!.execute({
+      filePath: indexPath,
+      text: 'sumUp',
+      name: 'addUp',
+    });
+
+    // Assert
+    expect(await readFile(usesPath, 'utf-8')).toBe(
+      "import { addUp } from '../src/index.js';\naddUp();\n",
+    );
+    expect(openAll.mock.calls.flat(2)).not.toContain(otherPath);
   });
 
   // skills/refactoring-typescript/SKILL.md tells agents to reach other packages this way

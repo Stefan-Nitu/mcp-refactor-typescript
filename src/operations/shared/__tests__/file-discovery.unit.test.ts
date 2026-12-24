@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { TypeScriptServer } from '../../../language-servers/typescript/tsserver-client.js';
 import { FileDiscovery } from '../file-discovery.js';
 
@@ -128,6 +131,30 @@ describe('FileDiscovery', () => {
       expect(mockTsServer.openFile).toHaveBeenCalledWith(filePath);
       expect(mockTsServer.openFile).toHaveBeenCalledTimes(1);
       expect(mockTsServer.openAll).toHaveBeenCalledWith(['/test/importer.ts']);
+    });
+  });
+
+  describe('a folder that somebody names', () => {
+    it('should be searched to the end, however long that takes', async () => {
+      // Arrange - by this clock, every step takes 6 seconds
+      const folder = await mkdtemp(join(tmpdir(), 'file-discovery-'));
+      const file = join(folder, 'users.ts');
+      await writeFile(file, 'export function getUser() {}\n');
+      let time = 0;
+      const now = spyOn(Date, 'now').mockImplementation(() => {
+        time += 6000;
+        return time;
+      });
+
+      // Act
+      const files = await fileDiscovery.sourceFilesIn(folder);
+      const declaring = await fileDiscovery.fileDeclaring(folder, 'getUser');
+      now.mockRestore();
+      await rm(folder, { recursive: true, force: true });
+
+      // Assert
+      expect(files).toEqual([file]);
+      expect(declaring).toEqual({ success: true, filePath: file });
     });
   });
 

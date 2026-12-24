@@ -143,7 +143,7 @@ export class FileDiscovery {
     const ts = await loadCompiler();
     const found: Array<{ file: string; line: number; isExported: boolean }> =
       [];
-    const files = await this.scanTypeScriptFiles(path);
+    const files = await this.scanTypeScriptFiles(path, Infinity);
     for (const file of await this.matching(files, [wholeWord(name)])) {
       const text = await readFile(file, 'utf8');
       const sourceFile = ts.createSourceFile(
@@ -209,8 +209,9 @@ export class FileDiscovery {
     if (copies.length > 0) this.tsServer.openWithContent(copies);
   }
 
+  /** All of them: whoever names a folder does not expect a part of it */
   async sourceFilesIn(folder: string): Promise<string[]> {
-    return (await this.scanTypeScriptFiles(folder)).sort();
+    return (await this.scanTypeScriptFiles(folder, Infinity)).sort();
   }
 
   /** The source files under the folder of the tsconfig.json for `file` */
@@ -369,7 +370,10 @@ export class FileDiscovery {
   ): Promise<string[]> {
     const importingFiles = new Set<string>();
     const scannedFolders = new Set<string>();
-    const mentions = files.map(importOf);
+    // Any text matches the import of an index. But who uses a symbol names it
+    const mentions = files
+      .filter((file) => !symbol || moduleName(file) !== 'index')
+      .map(importOf);
     if (symbol) mentions.push(wholeWord(symbol));
 
     for (const file of files) {

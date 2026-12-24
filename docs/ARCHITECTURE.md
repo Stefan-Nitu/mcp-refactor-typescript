@@ -162,19 +162,21 @@ and complete:
 - `FileDiscovery.discoverRelatedFiles()` runs before `rename`, `find_references`,
   `move_to_file` and the file moves. It opens the target files and every file tsserver
   reports as importing them (`fileReferences`). tsserver only knows the files of a
-  project, so discovery also asks `projectInfo` for the project's `tsconfig.json` and
-  file list, scans the `tsconfig.json`'s directory for source files the project does not
-  list (skipping `node_modules`, dot-directories, `dist` and `.d.ts` files, for at most
-  5 seconds) and opens those whose text contains the module's name or the symbol. For a
+  project, so discovery also asks `projectInfo` for the project's `tsconfig.json` and file
+  list, scans the `tsconfig.json`'s directory for source files the project does not list
+  (skipping `node_modules`, dot-directories, `dist` and `.d.ts` files, for at most 5
+  seconds) and opens those whose text contains the module's name or the symbol. For a
   target that no `tsconfig.json` includes, such as a test helper, it scans the directory
   of the nearest one. The text check is what keeps this fast: loading a file into tsserver
   costs far more than reading it. For a name that only its own file can use, `rename` and
   `find_references` skip all this (`shared/private-names.ts`): renaming a local variable
-  loaded 2,000 tests that had the same word, and took 16 seconds. An `index` file can be imported without being named, so
-  for one every file is opened. Before it opens them, discovery sends the path aliases of
-  the `tsconfig.json` (`compilerOptionsForInferredProjects`), because tsserver puts such
-  files in a project with default options. When indexing had not finished or the scan timed out,
-  `rename`, `move_to_file` and the file moves end their message with a warning.
+  loaded 2,000 tests that had the same word, and took 16 seconds. An `index` file can be
+  imported without being named, so when one moves, every file is opened. For a symbol in
+  it, only the files that have its name are. Before it opens them, discovery sends the
+  path aliases of the `tsconfig.json` (`compilerOptionsForInferredProjects`), because
+  tsserver puts such files in a project with default options. When indexing had not
+  finished or the scan timed out, `rename`, `move_to_file` and the file moves end their
+  message with a warning.
 - `move_to_file` opens its destination as well, when that exists. tsserver watches the
   files it does not have open and can hear of a write only after the next request, so of
   several moves in a row, one was placed by the text from before the previous one.
