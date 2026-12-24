@@ -11,29 +11,57 @@ import type {
   TSRefactorAction,
   TSRefactorEditInfo,
   TSRefactorInfo,
-  TSRenameLoc,
-  TSRenameResponse,
+  TSTextChange,
 } from '../language-servers/typescript/tsserver-types.js';
 import { formatValidationError } from '../utils/validation-error.js';
-import type { RefactoringProcessor } from './refactoring-processor.js';
-import type { EditApplicator } from './shared/edit-applicator.js';
+import { isAssignedAround } from './shared/assignments.js';
+import {
+  type EditApplicator,
+  keepEmptyBraces,
+} from './shared/edit-applicator.js';
 import type { FileOperations } from './shared/file-operations.js';
 import type { FormatConfigurator } from './shared/format-configurator.js';
+import { offsetOf } from './shared/text-offsets.js';
 import type { TextPositionConverter } from './shared/text-position-converter.js';
 import type { TSServerGuard } from './shared/tsserver-guard.js';
+import { loadCompiler } from './shared/typescript-compiler.js';
 
-export const extractFunctionSchema = z.object({
-  filePath: z.string().min(1, 'File path cannot be empty'),
-  line: z.number().int().positive('Line must be a positive integer'),
-  text: z.string().min(1, 'Text cannot be empty'),
-  name: z.string().optional(),
-  preview: z.boolean().optional(),
-});
+export const extractFunctionSchema = z
+  .object({
+    filePath: z.string().min(1, 'File path cannot be empty'),
+    line: z
+      .number()
+      .int()
+      .positive('Line must be a positive integer')
+      .optional(),
+    endLine: z
+      .number()
+      .int()
+      .positive('End line must be a positive integer')
+      .optional(),
+    text: z.string().min(1, 'Text cannot be empty').optional(),
+    name: z.string().optional(),
+    preview: z.boolean().optional(),
+  })
+  .refine(({ line, endLine, text }) => text || (line && endLine), {
+    error: 'Pass text, or line and endLine for a block of lines',
+  });
+
+/** What TypeScript calls the refactoring that extracts functions and constants */
+const EXTRACT_SYMBOL = 'Extract Symbol';
+
+/** The code to extract, as tsserver takes it */
+interface Range extends Record<string, unknown> {
+  file: string;
+  startLine: number;
+  startOffset: number;
+  endLine: number;
+  endOffset: number;
+}
 
 export class ExtractFunctionOperation {
   constructor(
     private tsServer: TypeScriptServer,
-    private processor: RefactoringProcessor,
     private fileOps: FileOperations,
     private textConverter: TextPositionConverter,
     private editApplicator: EditApplicator,
@@ -44,92 +72,40 @@ export class ExtractFunctionOperation {
   async execute(input: Record<string, unknown>): Promise<RefactorResult> {
     try {
       const validated = extractFunctionSchema.parse(input);
-      const { line, text, name: functionName } = validated;
+      const { name, preview } = validated;
       const filePath = this.fileOps.resolvePath(validated.filePath);
 
       const lines = await this.fileOps.readLines(filePath);
-      const positionResult = this.textConverter.findTextPosition(
+      const selected = await this.textConverter.locate(
+        filePath,
         lines,
-        line,
-        text,
+        validated,
       );
-
-      if (!positionResult.success) {
-        return {
-          success: false,
-          message: positionResult.message,
-          filesChanged: [],
-        };
+      if (!selected.success) {
+        return { success: false, message: selected.message, filesChanged: [] };
       }
-
-      const startLine = positionResult.startLine;
-      const startColumn = positionResult.startColumn;
-      const endLine = positionResult.endLine;
-      const endColumn = positionResult.endColumn;
 
       const guardResult = await this.tsServerGuard.ensureReady();
       if (guardResult) return guardResult;
 
       await this.tsServer.openFile(filePath);
 
-      const refactors = (await this.tsServer.sendRequest(
-        'getApplicableRefactors',
-        {
-          file: filePath,
-          startLine,
-          startOffset: startColumn,
-          endLine,
-          endOffset: endColumn,
-        },
-      )) as TSRefactorInfo[] | null;
-
-      if (!refactors || refactors.length === 0) {
+      const range: Range = {
+        file: filePath,
+        startLine: selected.startLine,
+        startOffset: selected.startColumn,
+        endLine: selected.endLine,
+        endOffset: selected.endColumn,
+      };
+      const action = await this.chooseAction(range);
+      if (typeof action === 'string') {
         return {
           success: false,
-          message: `Cannot extract function: No extractable code for "${text}" at ${filePath}:${line}
+          message: `Cannot extract function at ${filePath}:${range.startLine}: ${action}
 
 Try:
-  1. Select a valid statement or expression (not just whitespace)
-  2. Ensure the selection is complete and syntactically valid
-  3. Try selecting a larger or smaller code block`,
-          filesChanged: [],
-        };
-      }
-
-      // Find extract function refactor
-      const extractRefactor = refactors.find(
-        (r) => r.name === 'Extract Symbol' || r.name === 'Extract function',
-      );
-
-      if (!extractRefactor) {
-        return {
-          success: false,
-          message: `Extract function not available at this location
-
-Available refactorings: ${refactors.map((r) => r.name).join(', ')}
-
-Try a different selection or use one of the available refactorings`,
-          filesChanged: [],
-        };
-      }
-
-      // Find the specific action (prefer "Extract to function in module scope")
-      const extractAction =
-        extractRefactor.actions.find(
-          (a: TSRefactorAction) =>
-            a.description.includes('function in module scope') ||
-            a.description.includes('Extract to function'),
-        ) || extractRefactor.actions[0];
-
-      if (!extractAction) {
-        return {
-          success: false,
-          message: `No extract function action available
-
-This might happen if:
-  1. The code has syntax errors
-  2. The selection contains only declarations
-  3. The selected code cannot be extracted safely`,
+  1. Select a whole expression, or the first and last line of whole statements
+  2. Try selecting a larger or smaller code block`,
           filesChanged: [],
         };
       }
@@ -138,15 +114,7 @@ This might happen if:
 
       const edits = await this.tsServer.sendRequest<TSRefactorEditInfo>(
         'getEditsForRefactor',
-        {
-          file: filePath,
-          startLine,
-          startOffset: startColumn,
-          endLine,
-          endOffset: endColumn,
-          refactor: extractRefactor.name,
-          action: extractAction.name,
-        },
+        { ...range, refactor: EXTRACT_SYMBOL, action: action.name },
       );
 
       if (!edits || !edits.edits || edits.edits.length === 0) {
@@ -163,44 +131,35 @@ This might indicate:
       }
 
       const filesChanged: RefactorResult['filesChanged'] = [];
-      let generatedFunctionName: string | null = null;
-
-      // Apply edits - TSServer now respects our formatOptions from configure()
-      for (const fileEdit of edits.edits) {
-        const originalLines = await this.fileOps.readLines(fileEdit.fileName);
+      for (const { fileName, textChanges } of edits.edits) {
+        const originalLines = await this.fileOps.readLines(fileName);
+        const named = name
+          ? this.giveName(name, originalLines, textChanges, edits)
+          : textChanges;
+        const source = originalLines.join('\n');
         const sortedChanges = this.editApplicator.sortEdits(
-          fileEdit.textChanges,
+          keepEmptyBraces(source, await preferConst(range, source, named)),
         );
 
-        const fileChanges = this.editApplicator.buildFileChanges(
-          originalLines,
-          sortedChanges,
-          fileEdit.fileName,
+        filesChanged.push(
+          this.editApplicator.buildFileChanges(
+            originalLines,
+            sortedChanges,
+            fileName,
+          ),
         );
-        const updatedLines = this.editApplicator.applyEdits(
-          originalLines,
-          sortedChanges,
-        );
-
-        if (!validated.preview) {
-          await this.fileOps.writeLines(fileEdit.fileName, updatedLines);
-        }
-
-        filesChanged.push(fileChanges);
-
-        if (!generatedFunctionName && fileEdit.fileName === filePath) {
-          const declaration = this.processor.findDeclaration(sortedChanges);
-          if (declaration) {
-            generatedFunctionName = declaration.name;
-          }
+        if (!preview) {
+          await this.fileOps.writeLines(
+            fileName,
+            this.editApplicator.applyEdits(originalLines, sortedChanges),
+          );
         }
       }
 
-      // Return preview if requested
-      if (validated.preview) {
+      if (preview) {
         return {
           success: true,
-          message: `Preview: Would extract function${functionName ? ` "${functionName}"` : ''}`,
+          message: `Preview: Would extract function${name ? ` "${name}"` : ''}`,
           filesChanged,
           preview: {
             filesAffected: filesChanged.length,
@@ -208,81 +167,6 @@ This might indicate:
             command: 'Run again with preview: false to apply changes',
           },
         };
-      }
-
-      if (
-        functionName &&
-        generatedFunctionName &&
-        generatedFunctionName !== functionName
-      ) {
-        // Re-read file to find function location after edits were applied
-        const updatedLines = await this.fileOps.readLines(filePath);
-
-        // Find the function declaration in the updated file
-        let functionLine: number | null = null;
-        let functionColumn: number | null = null;
-
-        for (let i = 0; i < updatedLines.length; i++) {
-          const line = updatedLines[i];
-          const match = line.match(
-            new RegExp(`function\\s+${generatedFunctionName}\\s*\\(`),
-          );
-          if (match) {
-            functionLine = i + 1; // 1-indexed
-            functionColumn = line.indexOf(generatedFunctionName) + 1; // 1-indexed
-            break;
-          }
-        }
-
-        if (!functionLine || !functionColumn) {
-          // Function not found in updated file - skip rename
-          return {
-            success: true,
-            message: 'Extracted function',
-            filesChanged,
-            nextActions: [
-              'organize_imports - Clean up imports if needed',
-              'infer_return_type - Add explicit return type to the extracted function',
-            ],
-          };
-        }
-
-        await this.tsServer.openFile(filePath);
-
-        const renameResult = (await this.tsServer.sendRequest('rename', {
-          file: filePath,
-          line: functionLine,
-          offset: functionColumn,
-          findInComments: false,
-          findInStrings: false,
-        })) as TSRenameResponse | null;
-
-        if (renameResult?.locs) {
-          for (const fileLoc of renameResult.locs) {
-            const originalLines = await this.fileOps.readLines(fileLoc.file);
-
-            const renamedChanges = fileLoc.locs.map((loc: TSRenameLoc) => ({
-              start: loc.start,
-              end: loc.end,
-              newText: functionName,
-            }));
-
-            const sortedChanges = this.editApplicator.sortEdits(renamedChanges);
-            const updatedLines = this.editApplicator.applyEdits(
-              originalLines,
-              sortedChanges,
-            );
-
-            await this.fileOps.writeLines(fileLoc.file, updatedLines);
-
-            this.processor.updateFilesChangedAfterRename(
-              filesChanged,
-              generatedFunctionName,
-              functionName,
-              fileLoc.file,
-            );
-          }
-        }
       }
 
       return {
@@ -311,4 +195,110 @@ Try:
       };
     }
   }
+
+  /**
+   * The action that extracts to the widest scope, or why there is none. In an
+   * inner function, `this` is no longer the object it was, which TypeScript
+   * does not take into account.
+   */
+  private async chooseAction(range: Range): Promise<TSRefactorAction | string> {
+    const actions = (await this.extractions(range)).filter(({ name }) =>
+      name.startsWith('function_scope'),
+    );
+    const outside = [/^Extract to function in/, /^Extract to method in/]
+      .map((scope) =>
+        actions.find(({ description }) => scope.test(description)),
+      )
+      .find(Boolean);
+    if (outside) return outside;
+
+    if (actions.length === 0) return this.reasonAgainst(range);
+    const lines = await this.fileOps.readLines(range.file);
+    const usesThis = lines
+      .slice(range.startLine - 1, range.endLine)
+      .some((line) => /\bthis\b/.test(line));
+    return usesThis
+      ? 'TypeScript only offers an inner function, in which `this` would be something else.'
+      : actions[0];
+  }
+
+  private async extractions(range: Range): Promise<TSRefactorAction[]> {
+    const refactors = await this.tsServer.sendRequest<TSRefactorInfo[]>(
+      'getApplicableRefactors',
+      range,
+    );
+    return (refactors ?? [])
+      .filter(({ name }) => name === EXTRACT_SYMBOL)
+      .flatMap(({ actions }) => actions);
+  }
+
+  /** TypeScript only gives a reason when asked, and then for every refactoring */
+  private async reasonAgainst(range: Range): Promise<string> {
+    const askForReasons = (provideRefactorNotApplicableReason: boolean) =>
+      this.tsServer.sendRequest('configure', {
+        preferences: { provideRefactorNotApplicableReason },
+      });
+
+    await askForReasons(true);
+    const actions = await this.extractions(range);
+    await askForReasons(false);
+    return (
+      actions.find(({ notApplicableReason }) => notApplicableReason)
+        ?.notApplicableReason ?? 'There is no code to extract.'
+    );
+  }
+
+  /**
+   * Replaces the name that TypeScript made up, which the file did not have.
+   * Where it is in the result comes along with the edits.
+   */
+  private giveName(
+    name: string,
+    lines: string[],
+    changes: TSTextChange[],
+    { renameLocation }: TSRefactorEditInfo,
+  ): TSTextChange[] {
+    if (!renameLocation) return changes;
+    const { line, offset } = renameLocation;
+    const generated = this.editApplicator
+      .applyEdits(lines, this.editApplicator.sortEdits(changes))
+      .join('\n')
+      .split('\n')
+      [line - 1].slice(offset - 1)
+      .match(/^\w+/)?.[0];
+    return changes.map((change) => ({
+      ...change,
+      newText: change.newText.replace(
+        new RegExp(`\\b${generated}\\b`, 'g'),
+        () => name,
+      ),
+    }));
+  }
+}
+
+/**
+ * TypeScript keeps the `let` of a variable that only the extracted code
+ * assigned. The call that replaces that code is all that gives it a value now.
+ */
+async function preferConst(
+  { file, startLine, startOffset, endLine, endOffset }: Range,
+  text: string,
+  changes: TSTextChange[],
+): Promise<TSTextChange[]> {
+  const ts = await loadCompiler();
+  const range: [number, number] = [
+    offsetOf(text, { line: startLine, offset: startOffset }),
+    offsetOf(text, { line: endLine, offset: endOffset }),
+  ];
+  return changes.map((change) => {
+    const [, declared = ''] =
+      change.newText.match(/^let (\{[^}]*\}|[\w$]+)(?:: [^;\n]*?)? = /) ?? [];
+    const names = declared.match(/[\w$]+/g) ?? [];
+    const isConstant =
+      names.length > 0 &&
+      !names.some((name) => isAssignedAround(ts, file, text, range, name));
+    return isConstant
+      ? { ...change, newText: change.newText.replace('let', 'const') }
+      : change;
+  });
 }

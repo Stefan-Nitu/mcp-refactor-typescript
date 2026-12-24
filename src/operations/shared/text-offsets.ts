@@ -1,10 +1,11 @@
-import type { SourceFile, Statement } from 'typescript';
+import type { Node, SourceFile, Statement } from 'typescript';
 import type { TSTextChange } from '../../language-servers/typescript/tsserver-types.js';
+import type { TypeScriptModule } from './typescript-compiler.js';
 
 /** A line and an offset in it, both from 1, as tsserver gives them */
 export type Position = TSTextChange['start'];
 
-const offsetOf = (text: string, { line, offset }: Position): number =>
+export const offsetOf = (text: string, { line, offset }: Position): number =>
   text
     .split('\n')
     .slice(0, line - 1)
@@ -22,4 +23,21 @@ export const statementAt = (
 ): Statement | undefined => {
   const at = offsetOf(file.text, position);
   return file.statements.find(({ pos, end }) => pos <= at && at < end);
+};
+
+/** The innermost node at a position, such as the name that starts there */
+export const nodeAt = (
+  ts: TypeScriptModule,
+  file: SourceFile,
+  position: Position,
+): Node => {
+  const at = offsetOf(file.text, position);
+  let found: Node = file;
+  const narrow = (node: Node): void => {
+    if (node.pos > at || node.end <= at) return;
+    found = node;
+    ts.forEachChild(node, narrow);
+  };
+  narrow(file);
+  return found;
 };

@@ -631,7 +631,9 @@ const result = oldName();`;
 
       // Assert
       expect(response.success).toBe(true);
-      expect(response.message).toBe('Renamed to "newName"');
+      expect(response.message).toBe(
+        'Renamed to "newName"\n\nNothing else in the repository has "oldName".',
+      );
       expect(response.preview).toBeUndefined();
 
       // Verify file WAS modified
@@ -639,6 +641,37 @@ const result = oldName();`;
       expect(fileContent).toContain('newName');
       expect(fileContent).not.toContain('oldName');
     });
+  });
+
+  it('should refuse a name that a package declares', async () => {
+    // Arrange
+    const packageDir = join(testDir, 'node_modules', 'react');
+    await mkdir(packageDir, { recursive: true });
+    await writeFile(
+      join(packageDir, 'package.json'),
+      '{ "name": "react", "types": "index.d.ts" }',
+    );
+    await writeFile(
+      join(packageDir, 'index.d.ts'),
+      'export function useState(): void;\n',
+    );
+    const filePath = join(testDir, 'src', 'state.ts');
+    const source = "import { useState } from 'react';\nuseState();\n";
+    await writeFile(filePath, source, 'utf-8');
+
+    // Act
+    const response = await operation!.execute({
+      filePath,
+      text: 'useState',
+      name: 'useValue',
+    });
+
+    // Assert
+    expect(response.success).toBe(false);
+    expect(response.message).toContain(
+      "Cannot rename: You cannot rename elements that are defined in a 'node_modules' folder",
+    );
+    expect(await readFile(filePath, 'utf-8')).toBe(source);
   });
 
   it('should explain the missing parameter instead of dumping raw Zod output', async () => {

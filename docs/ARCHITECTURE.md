@@ -55,7 +55,9 @@ tsserver (child process)
 
 `OperationRegistry` creates the single `TypeScriptServer` and builds every operation
 with its dependencies through the factory functions in
-`src/operations/shared/operation-factory.ts`. All operations share that one tsserver.
+`src/operations/shared/operation-factory.ts`. All operations share that one tsserver, and
+one `FileOperations`, which remembers what each file held before the current call changed
+it. The registry wraps every operation in the type check (see "Checking the result").
 
 ## The four tools
 
@@ -146,9 +148,10 @@ and complete:
   and `FileMover` use it, because tsserver rebuilds its program for each request that
   changes a file: with an `open` for each, the move after one that changed 100 files of
   1,000 took 2.4 seconds instead of 0.1.
-- `openFileWithContent()` sends tsserver text that is not on disk. `fix_all` uses it for
-  the text each round of fixes leaves, and `move_to_file` for the copy it computes a
-  move on and to give other projects its destination (see below). Such a file is
+- `openFileWithContent()`, and `openWithContent()` for several files, send tsserver text
+  that is not on disk. `fix_all` and `remove_unused` use it for the text each round
+  leaves, the moves for the copy they are computed on, and the type check for the text
+  from before (see below). Such a file is
   recorded as matching nothing on disk, so the next sync sends the disk contents back;
   `fix_all` also syncs when it finishes, so after a preview or a failure tsserver again
   holds what is on disk.
@@ -165,8 +168,12 @@ and complete:
   5 seconds) and opens those whose text contains the module's name or the symbol. For a
   target that no `tsconfig.json` includes, such as a test helper, it scans the directory
   of the nearest one. The text check is what keeps this fast: loading a file into tsserver
-  costs far more than reading it. An `index` file can be imported without being named, so
-  for one every file is opened. When indexing had not finished or the scan timed out,
+  costs far more than reading it. For a name that only its own file can use, `rename` and
+  `find_references` skip all this (`shared/private-names.ts`): renaming a local variable
+  loaded 2,000 tests that had the same word, and took 16 seconds. An `index` file can be imported without being named, so
+  for one every file is opened. Before it opens them, discovery sends the path aliases of
+  the `tsconfig.json` (`compilerOptionsForInferredProjects`), because tsserver puts such
+  files in a project with default options. When indexing had not finished or the scan timed out,
   `rename`, `move_to_file` and the file moves end their message with a warning.
 - `move_to_file` opens its destination as well, when that exists. tsserver watches the
   files it does not have open and can hear of a write only after the next request, so of
@@ -181,11 +188,13 @@ checkout while an agent works in a git worktree).
 
 ## Computing and applying edits
 
-- **Position.** `TextPositionConverter` turns `line` and `text` into a position: the
-  first occurrence of `text` on that 1-based line that is not part of a longer
-  identifier. An occurrence is skipped when an identifier character at its start or end
-  runs into one next to it, so `user` does not match inside `username`. The selection
-  covers exactly `text`, so it never spans lines.
+- **Position.** `TextPositionConverter.locate()` finds what a call points at. With a
+  `line`, that is the first occurrence of `text` on it that is not part of a longer
+  identifier: `user` does not match inside `username`. Without one, or when the line does
+  not have the text, it parses the file and takes the declaration of `text`, first at the
+  top level, or else the text itself, unless that is more than one place. With `line` and
+  `endLine` it takes those whole lines. For `rename` and `find_references`,
+  `FileDiscovery.fileDeclaring()` first finds the file when the call gives a folder.
 - **Requests.** Each operation asks tsserver for edits:
 
   | Operation | tsserver requests |
@@ -199,6 +208,20 @@ checkout while an agent works in a git worktree).
   | `move_to_file` | `getApplicableRefactors`, `getEditsForRefactor`, `getEditsForFileRename` |
   | `rename_file`, `move_file`, `batch_move_files` | `getEditsForFileRename` |
 
+- **Renames.** tsserver can compute a rename in two ways, and `shared/rename-edits.ts`
+  needs both. Without aliases (`providePrefixAndSuffixTextForRename`), it gives both
+  halves of `{ user }` the new name, a property and a variable in one, though only one of
+  them has it. With aliases it writes `{ user: account }`, but also `export { account as
+  user }`, and does not reach the files that import from there. So the first says which
+  places change, and the second how to write the short forms. For a variable from `const {
+  user } = props` only the second counts, or the property would change in the whole
+  project. The answers also differ from place to place, so both are asked for at the
+  declaration, which `shared/find-declaration.ts` looks up.
+- **Mock factories.** TypeScript does not know that `getUser` in
+  `vi.mock('./users', () => ({ getUser: vi.fn() }))` stands in for the export. Before a
+  `rename` or `find_references`, each file that mocks the module and has the name is sent
+  as a copy in which the call is one of a function of the same length, declared at the end
+  with a factory of that module's type (`withTypedMocks()` in `shared/mock-copy.ts`).
 - **Formatting.** Before the extract operations, `move_to_file` and `organize_imports`,
   `FormatConfigurator` detects the file's indentation and sends it to tsserver as
   `formatOptions`. `move_to_file` also sets `importModuleSpecifierEnding`: `js` when
@@ -212,16 +235,18 @@ checkout while an agent works in a git worktree).
   files it has none for yet. A project refuses to move code into a file it does not hold:
   when the destination exists, the source is first sent with an import of it. Inferred
   projects do not get the options of `tsconfig.json`. `TypeScriptServer` turns on
-  `allowImportingTsExtensions` for them, or imports that end in `.ts` would become `.js`.
-- **The copy a move is computed on.** TypeScript moves one range of a file, and overlooks
-  some uses of a name. When either gets in the way, `shared/move-copy.ts` makes a copy of
-  the source for tsserver (`openFileWithContent()`). In it, all that moves is blanked out
+  `allowImportingTsExtensions` for them, or imports that end in `.ts` would become `.js`,
+  and discovery adds the path aliases. The other options stay out: with those of a NodeNext
+  project, imports that end in `.js` would become `.ts`.
+- **The copy a move is computed on.** TypeScript moves one range of a file with the blank
+  lines above it, and overlooks some uses of a name. So `shared/move-copy.ts` makes a copy
+  of the source for tsserver (`openFileWithContent()`). In it, all that moves is blanked out
   in place and repeated at the end: that is one range, and everything that stays keeps its
   position. The edit that deletes the range becomes one for each declaration in the file
   itself. TypeScript drops some blank lines between the declarations and adds others, but
   it keeps comments. So a comment between two of them says how many line breaks belong
   there, and is replaced by them in the code that TypeScript returns.
-- **Helpers.** With `includeHelpers`, `shared/helper-finder.ts` collects the declarations
+- **Helpers.** Unless `includeHelpers` is `false`, `shared/helper-finder.ts` collects the declarations
   in the file that the symbol uses, itself or through another, and asks tsserver for the
   `references` of each. One that anything else uses stays, and so does what only that one
   uses. A comment that a blank line separates from a declaration stays as well.
@@ -265,58 +290,107 @@ checkout while an agent works in a git worktree).
   runs the same rounds. Each round's edits are recorded against the text that round
   started from.
 - **Kept declarations.** `src/operations/shared/side-effect-guard.ts` parses a file with
-  the TypeScript compiler API and filters the edits of a fix for unused code. It keeps
-  a declaration the fix would delete when its initializer may have side effects, or
-  when an assignment to it that the fix would also delete may. It drops every
-  edit to the declaration list or binding pattern holding a kept declaration, and to
-  the statements that write to it, and reports each kept declaration for the message.
-  `remove_unused` runs all its edits through it; `fix_all` runs the rounds whose fix is
-  one of TypeScript's `unusedIdentifier` fixes, judged against the text the round
-  started from. The compiler is this package's own TypeScript, loaded once on first use
-  by `shared/typescript-compiler.ts`, the loader the `cleanup_codebase` entrypoint
-  check and `move_to_file` also use.
+  the TypeScript compiler API and filters the edits of a fix for unused code. It keeps a
+  declaration the fix would delete when its initializer may have side effects, or when an
+  assignment to it that the fix would also delete may. It drops every edit to the
+  declaration list or binding pattern holding a kept declaration, and to the statements
+  that write to it, and reports each kept declaration for the message. It also keeps
+  parameters, except those of a function that no other file can reach: only there does
+  TypeScript know every call. `remove_unused` runs all its edits through it; `fix_all`
+  runs the rounds whose fix is one of TypeScript's `unusedIdentifier` fixes, judged
+  against the text the round started from. The compiler is this package's own TypeScript,
+  loaded once on first use by `shared/typescript-compiler.ts`, the loader the
+  `cleanup_codebase` entrypoint check and `move_to_file` also use.
 - **Writing.** `rename`, `fix_all` and `move_to_file` read and compute every file before
   writing any, so a failure while reading or computing writes nothing. A failure during
   the writes is not rolled back. The file moves and the extract and
   `infer_return_type` operations write each file as soon as it is computed. With
   `preview: true` nothing is written and the same `filesChanged` comes back with a
   `preview` object.
-- **Names.** The extract operations take the name TypeScript generates (`newFunction`,
-  `newLocal`); when the call passes `name`, a follow-up `rename` request renames it and
-  the files are written again.
+- **Extractions.** `extract_function` takes the widest scope TypeScript offers: a function
+  in the module, or else a method. It refuses an inner function for code that uses `this`,
+  which would be something else in there. It puts `name` in the edits in place of the name
+  TypeScript made up (`newFunction`), and turns the `let` of a result into `const` when
+  `shared/assignments.ts` finds nothing that assigns it later. `extract_constant` puts a
+  plain value in the module, and anything else in the enclosing scope. A plain value goes
+  there too when code above the function names a function of the file, as that code could
+  run before the constant has its value. It and `extract_variable` apply `name` with a
+  follow-up `rename` request, and write again.
 - **File moves.** `FileMover` refuses a destination that already exists before it asks for
   any edit, unless it is the source itself, which is what a case-only rename finds on a
   case-insensitive disk. A preview of `batch_move_files` also tracks the paths its own
-  files take. `FileMover` takes the import edits from `getEditsForFileRename`. In
-  the files those edits touch, and in those that only mention the module, such as a test
-  that mocks it, `StringLiteralPathUpdater` adds edits for string literals outside
-  `import`/`export` lines that hold the old relative path (`vi.mock`, `jest.mock`,
-  `require`), except where tsserver already edits the same text. `FileMover` then writes
-  the edited files, creates the destination directory and renames the file.
+  files take. `FileMover` takes the import edits from `getEditsForFileRename`. To tsserver
+  the path in `vi.mock('./x')` is a plain string, but the one in `import('./x')` is not. So
+  the moved file, and each file that may mock it, is first sent as a copy in which every
+  such call is an `import` of the same length (`shared/mock-copy.ts`): the edits fit the
+  original. In the files that get edits or mention the module, `StringLiteralPathUpdater`
+  adds edits for other string literals outside `import`/`export` lines that hold the old
+  relative path. Where both edit the same text, its edit counts, as it keeps the extension
+  the path had. `FileMover` then writes the edited files, creates the destination directory
+  and renames the file.
 - **Composite operations.** `refactor_module` runs `move_file`, then `organize_imports`
   and `fix_all` on each file the move touched, including the moved module at its new
   location. `cleanup_codebase` runs `organize_imports` on every `.ts` and `.tsx` file
   under `directory`, skipping `node_modules`, `dist` and dot-directories, and closes
   each file after organizing it.
-- **tsr.** With `deleteUnusedFiles: true`, `cleanup_codebase` first runs the `tsr` CLI
-  this package depends on, with `process.execPath` through `execFile` (no shell), in
-  `directory`, with a 60 second timeout. The entrypoints are joined with `|` and passed
-  after `--`, so none is read as an option, and `NO_COLOR` is set so tsr's output carries
-  no escape codes. tsr looks only at the files `tsconfig.json` includes, so what just a
-  test or a script outside it uses would count as unused. It gets a temporary config that
-  extends `tsconfig.json` and lists the other source files under `directory` too, and
-  each of those is an entrypoint, which tsr never changes. Tests always are one.
-  `directory` must be the project root, the directory that holds the `tsconfig.json` tsr
-  reads; without that file tsr uses default compiler options and can delete files that
-  are in use. Before tsr runs, each entrypoint must compile as a regular expression, and
-  the joined pattern must match a source file other than a `.d.ts` among the root files
-  `tsconfig.json` defines, listed as tsr lists them: through
+- **Folders.** `EveryFileOperation` lets the three `code_quality` operations take a folder.
+  It runs them on each source file, closes the file again, and merges the answers.
+- **remove_unused rounds.** `remove_unused` repeats TypeScript's fixes until nothing unused
+  is left, at most 10 times, because removed code can have been the only user of other
+  code. `closeGaps()` in `shared/line-diff.ts` then removes the blank lines that are too
+  many, and `lineEdits()` gives the edits from the original text to the result.
+- **tsr.** With `deleteUnusedFiles: true`, `cleanup_codebase` first runs `tsr`, with
+  `process.execPath` through `execFile` (no shell), in `directory`, with a 60 second
+  timeout. `shared/tsr-runner.ts` calls it with a file system of its own that saves what
+  tsr would write, so a preview and a real run get the same changes, and the server writes
+  them itself. The entrypoints are joined with `|`, and `NO_COLOR` is set so that tsr's
+  output, quoted when it fails, carries no escape codes. tsr looks only at the files
+  `tsconfig.json` includes, so what just a test or a script outside it uses would count as
+  unused. It gets a temporary config that extends `tsconfig.json` and lists the other
+  source files under `directory` too, and each of those is an entrypoint, which tsr never
+  changes. So is what a tool finds by its name, such as a test, a mock or a config, and
+  each file that `filesNamedInConfigs()` finds by its path in `package.json` or a config.
+  A preview runs tsr twice at the same time, once without the tests: what goes only then
+  is used by tests alone. That run has 20 seconds, so that it cannot slow the other one
+  down past its limit. `directory` must be the project root, the directory that holds the
+  `tsconfig.json` tsr reads; without that file tsr uses default compiler options and can
+  delete files that are in use. Before tsr runs, each entrypoint must compile as a regular
+  expression, and the joined pattern must match a source file other than a `.d.ts` among
+  the root files `tsconfig.json` defines, listed as tsr lists them: through
   `ts.parseJsonConfigFileContent`, from the real path of `directory`. tsr also counts
   every `.d.ts` file as an entrypoint, so patterns that matched nothing else would leave
-  it tracing reachability from those files alone. A preview succeeds when tsr exits 0
-  (nothing to remove) or exits 1 after printing its `✖` summary; every other outcome, and
-  any failure of a real run, is reported as a failure. A real run that fails part-way is
-  not rolled back.
+  it tracing reachability from those files alone. When tsr fails, nothing has been written
+  yet. A failure while writing is not rolled back.
+- **tsr's text.** tsr reads each file through `textForTsr()` in `shared/tsr-text.ts`,
+  which adds what tsr would miss: a use for each value that comes from a call, and an
+  `import()` for each file that is loaded in another way. Each addition has a numbered
+  comment, by which it is taken out of the text that tsr writes. The imports of `.vue` and
+  similar files are in a module of their own, next to the temporary config.
+
+## Checking the result
+
+`OperationRegistry` wraps every operation in `TypeCheck.after()` (`shared/type-check.ts`).
+After a success that changed files, it asks tsserver for the errors in the changed `.ts`
+files, and in a project of up to 100 files also in the rest of it. It adds what it found
+to the message. When files were only deleted, it asks for the project of a file next to
+them. After 5 seconds it stops, wherever it is: after a change to 1,000 files, tsserver
+can need longer than that to load the project again. The next call waits for that then.
+
+Old errors are not reported as new. When there are errors, and no more than 100 files
+changed, `TypeCheck` sends tsserver the text from before the call, which `FileOperations`
+kept, asks again and compares. An error counts as old when the message is the same, also
+in another file, because moved code takes its errors along, or when the same file had one
+with the same code, because a rename changes the names in a message. The next operation
+sends the text on disk again. For a file that was moved or deleted, this needs tsserver to
+import a file that is open but not on disk, which it does since TypeScript 5.6; before
+that, the message says that the errors may be old. It also does for a deleted file with
+global names, which no import leads to. A check that fails leaves the operation a success.
+
+After a rename or move, `describeMentions()` in `shared/mentions.ts` runs `git grep` for
+the old name in the whole repository and lists the lines, up to 10. A renamed symbol is
+only looked for when another file can use it, and a moved one not where tsserver knows
+that the file still imports it correctly. A file that kept its name is looked for with as
+many folders as the new path does not end with, and an `index` not at all.
 
 ## Operations catalog resource
 

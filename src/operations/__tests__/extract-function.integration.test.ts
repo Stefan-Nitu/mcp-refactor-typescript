@@ -328,4 +328,263 @@ describe('extractFunction', () => {
     expect(response.message).toContain('Invalid input');
     expect(response.message).not.toContain('invalid_type');
   });
+
+  describe('code that uses this', () => {
+    it('should become a method of the class', async () => {
+      // Arrange
+      const filePath = join(testDir, 'src', 'cart.ts');
+      const total = (body: string) => `export class Cart {
+  items = [1, 2];
+
+  total() {
+    ${body}
+  }
+`;
+      await writeFile(
+        filePath,
+        `${total('return this.items.length * 2;')}}\n`,
+        'utf-8',
+      );
+
+      // Act
+      const response = await operation!.execute({
+        filePath,
+        text: 'this.items.length * 2',
+        name: 'double',
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await readFile(filePath, 'utf-8')).toBe(
+        `${total('return this.double();')}
+  private double() {
+    return this.items.length * 2;
+  }
+}
+`,
+      );
+    });
+
+    it('should be called with the object it was in', async () => {
+      // Arrange
+      const filePath = join(testDir, 'src', 'literal.ts');
+      await writeFile(
+        filePath,
+        'export const cart = {\n  items: [1],\n  total() {\n    return this.items.length * 2;\n  },\n};\n',
+        'utf-8',
+      );
+
+      // Act
+      const response = await operation!.execute({
+        filePath,
+        text: 'this.items.length * 2',
+        name: 'double',
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      const content = await readFile(filePath, 'utf-8');
+      expect(content).toContain('    return double.call(this);\n');
+      expect(content).toMatch(/^function double\(this: /m);
+    });
+
+    it('should stay where it is when only an inner function can take it', async () => {
+      // Arrange - outside this method, Row does not exist
+      const filePath = join(testDir, 'src', 'local-type.ts');
+      const content = `export class Cart {
+  items = [1];
+  total() {
+    type Row = { n: number };
+    const rows = this.items.map((n): Row => ({ n }));
+    return rows.length;
+  }
+}
+`;
+      await writeFile(filePath, content, 'utf-8');
+
+      // Act
+      const response = await operation!.execute({
+        filePath,
+        line: 5,
+        endLine: 5,
+        name: 'rowsOf',
+      });
+
+      // Assert
+      expect(response.success).toBe(false);
+      expect(response.message).toContain('`this` would be something else');
+      expect(await readFile(filePath, 'utf-8')).toBe(content);
+    });
+  });
+
+  it('should have the name asked for in a preview too', async () => {
+    // Arrange - an earlier extraction left the name TypeScript makes up
+    const filePath = join(testDir, 'src', 'preview.ts');
+    await writeFile(
+      filePath,
+      'function newFunction() {\n  return 1;\n}\nexport const sum = newFunction() + 2;\n',
+      'utf-8',
+    );
+
+    // Act
+    const response = await operation!.execute({
+      filePath,
+      text: 'newFunction() + 2',
+      name: '$sum',
+      preview: true,
+    });
+
+    // Assert
+    const added = response.filesChanged[0].edits.map((edit) => edit.new);
+    expect(added.join('')).toContain('function $sum()');
+    expect(added.join('')).toContain('return newFunction() + 2;');
+    expect(added.join('')).not.toContain('newFunction_1');
+  });
+
+  describe('a block of lines', () => {
+    const block = (body: string) => `export function checkout(
+  items: number[],
+  tier: string,
+): number {
+  const subtotal = items.reduce((sum, item) => sum + item, 0);
+${body}
+  return subtotal - discount;
+}
+`;
+    const discount = `  let discount = 0;
+  if (tier === 'gold') {
+    discount = subtotal * 0.1;
+  } else if (subtotal > 200) {
+    discount = subtotal * 0.05;
+  }`;
+
+    it('should become a function with what it uses and gives back', async () => {
+      // Arrange
+      const filePath = join(testDir, 'src', 'checkout.ts');
+      await writeFile(filePath, block(discount), 'utf-8');
+
+      // Act
+      const response = await operation!.execute({
+        filePath,
+        line: 6,
+        endLine: 11,
+        name: 'discountFor',
+      });
+
+      // Assert
+      expect(response.success).toBe(true);
+      expect(await readFile(filePath, 'utf-8')).toBe(
+        `${block('  const discount = discountFor(tier, subtotal);')}
+function discountFor(tier: string, subtotal: number) {
+${discount}
+  return discount;
+}
+`,
+      );
+    });
+
+    it.each([
+      [
+        'one that is assigned later',
+        '  let sum = 0;\n  sum += xs.length;',
+        '  sum += 1;\n  return sum;',
+        '  let sum = count(xs);',
+      ],
+      [
+        'several, when nothing assigns them',
+        '  let a = 0;\n  let b = 0;\n  a += xs.length;\n  b -= xs.length;',
+        '  return a * b;',
+        '  const { a, b } = count(xs);',
+      ],
+      [
+        'several, when something assigns one of them',
+        '  let a = 0;\n  let b = 0;\n  a += xs.length;\n  b -= xs.length;',
+        '  a++;\n  return a * b;',
+        '  let { a, b } = count(xs);',
+      ],
+    ])('should declare %s', async (_, body, rest, expected) => {
+      // Arrange
+      const filePath = join(testDir, 'src', 'count.ts');
+      const file = (code: string) =>
+        `export function f(xs: number[]) {\n${code}\n${rest}\n}\n`;
+      await writeFile(filePath, file(body), 'utf-8');
+
+      // Act
+      const response = await operation!.execute({
+        filePath,
+        line: 2,
+        endLine: 1 + body.split('\n').length,
+        name: 'count',
+      });
+
+      // Assert - and report what it wrote
+      expect(await readFile(filePath, 'utf-8')).toStartWith(file(expected));
+      expect(
+        response.filesChanged[0].edits.some((edit) =>
+          edit.new.startsWith(expected.trim()),
+        ),
+      ).toBe(true);
+    });
+
+    it.each(['{}', '{ }'])(
+      'should keep an empty block as %s',
+      async (block) => {
+        // Arrange
+        const filePath = join(testDir, 'src', 'empty.ts');
+        await writeFile(
+          filePath,
+          `export function run(jobs: Array<() => void>) {\n  jobs.push(() => ${block});\n}\n`,
+          'utf-8',
+        );
+
+        // Act
+        await operation!.execute({
+          filePath,
+          line: 2,
+          endLine: 2,
+          name: 'add',
+        });
+
+        // Assert
+        expect(await readFile(filePath, 'utf-8')).toContain(
+          `\n  jobs.push(() => ${block});\n`,
+        );
+      },
+    );
+
+    it('should say why TypeScript cannot extract it', async () => {
+      // Arrange
+      const filePath = join(testDir, 'src', 'early.ts');
+      const content = block(
+        "  if (tier === 'none') return 0;\n  const discount = 1;",
+      );
+      await writeFile(filePath, content, 'utf-8');
+
+      // Act
+      const response = await operation!.execute({
+        filePath,
+        line: 6,
+        endLine: 7,
+        name: 'discountFor',
+      });
+
+      // Assert
+      expect(response.success).toBe(false);
+      expect(response.message).toContain(
+        'Cannot extract range containing conditional return statement.',
+      );
+      expect(await readFile(filePath, 'utf-8')).toBe(content);
+    });
+
+    it('should need either the text or both lines', async () => {
+      // Act
+      const response = await operation!.execute({ filePath: '/a.ts', line: 6 });
+
+      // Assert
+      expect(response.success).toBe(false);
+      expect(response.message).toContain(
+        'Pass text, or line and endLine for a block of lines',
+      );
+    });
+  });
 });

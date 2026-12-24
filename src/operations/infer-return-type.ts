@@ -3,6 +3,7 @@ import type {
   FunctionDeclaration,
   FunctionExpression,
   MethodDeclaration,
+  Node,
 } from 'typescript';
 import { z } from 'zod';
 import type {
@@ -20,14 +21,14 @@ import { logger } from '../utils/logger.js';
 import { formatValidationError } from '../utils/validation-error.js';
 import type { EditApplicator } from './shared/edit-applicator.js';
 import type { FileOperations } from './shared/file-operations.js';
-import { type Position, positionOf } from './shared/text-offsets.js';
+import { offsetOf, type Position, positionOf } from './shared/text-offsets.js';
 import type { TextPositionConverter } from './shared/text-position-converter.js';
 import type { TSServerGuard } from './shared/tsserver-guard.js';
 import { loadCompiler } from './shared/typescript-compiler.js';
 
 export const inferReturnTypeSchema = z.object({
   filePath: z.string().min(1, 'File path cannot be empty'),
-  // Without these, every function in the file
+  // Without text, every function in the file
   line: z.number().int().positive('Line must be a positive integer').optional(),
   text: z.string().min(1, 'Text cannot be empty').optional(),
   preview: z.boolean().optional(),
@@ -48,18 +49,18 @@ export class InferReturnTypeOperation implements Operation {
   async execute(input: Record<string, unknown>): Promise<RefactorResult> {
     try {
       const validated = inferReturnTypeSchema.parse(input);
-      const { line, text, preview } = validated;
+      const { text, preview } = validated;
       const filePath = this.fileOps.resolvePath(validated.filePath);
 
       const lines = await this.fileOps.readLines(filePath);
-      if (line === undefined || text === undefined) {
+      if (text === undefined) {
         return await this.inferForFile(filePath, lines.join('\n'), preview);
       }
 
-      const positionResult = this.textConverter.findTextPosition(
+      const positionResult = await this.textConverter.locate(
+        filePath,
         lines,
-        line,
-        text,
+        validated,
       );
 
       if (!positionResult.success) {
@@ -70,7 +71,14 @@ export class InferReturnTypeOperation implements Operation {
         };
       }
 
-      const column = positionResult.startColumn;
+      const { line, offset: column } = await functionAt(
+        filePath,
+        lines.join('\n'),
+        {
+          line: positionResult.startLine,
+          offset: positionResult.startColumn,
+        },
+      );
 
       const guardResult = await this.tsServerGuard.ensureReady();
       if (guardResult) return guardResult;
@@ -298,6 +306,44 @@ Try:
           }),
     };
   }
+}
+
+/**
+ * Where to ask for the return type of the function named at a position. For
+ * TypeScript, the name of `const f = () => 1` is not part of the function.
+ */
+async function functionAt(
+  filePath: string,
+  text: string,
+  position: Position,
+): Promise<Position> {
+  const ts = await loadCompiler();
+  const file = ts.createSourceFile(
+    filePath,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const at = offsetOf(text, position);
+
+  let found = position;
+  const visit = (node: Node): void => {
+    if (node.pos > at || node.end < at) return;
+    if (
+      (ts.isVariableDeclaration(node) ||
+        ts.isPropertyAssignment(node) ||
+        ts.isPropertyDeclaration(node)) &&
+      node.name.getStart() === at &&
+      node.initializer &&
+      (ts.isArrowFunction(node.initializer) ||
+        ts.isFunctionExpression(node.initializer))
+    ) {
+      found = positionOf(text, node.initializer.getStart());
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
 }
 
 interface NamedFunction {

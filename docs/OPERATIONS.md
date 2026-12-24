@@ -5,20 +5,35 @@ relative path: it would resolve against the server's own working directory, whic
 wherever the MCP client launched it and can be a different checkout from the one being
 edited, such as the main checkout while you work in a git worktree.
 
-Operations that act on code take `filePath`, a 1-based `line` and `text`: the first
-occurrence of `text` on that line that is not part of a longer identifier is the
-target (`user` never selects `username`), so a selection never spans lines.
+Operations that act on code take `filePath` and `text`: the name of a symbol, or the exact
+expression to extract, within one line. Only whole words count, so `user` never selects
+`username`. The server looks for the declaration of `text` in the file, or else for the
+text itself. When there is more than one, the answer lists the lines; pass a 1-based `line`
+to say which one you mean. A `line` that no longer has the text, because an earlier edit
+moved it, does no harm as long as there is only one.
+
 Every operation that edits files accepts `preview: true`, which returns the edits
 without writing them.
 
 Calls run one at a time: a call sent while another is running waits for it to finish.
+
+## After an edit
+
+**Type check**: The answer says which type errors the edit caused, e.g. `Type check: no errors in the 9 changed files and the rest of the project (15 files).` It lists new errors with their lines, and only counts those that were there before
+- A project with more than 100 files only has the changed ones checked. After 5 seconds the check stops, and the answer says how far it came
+- JavaScript is not checked
+- After a change to more than 100 files, and after a file move with TypeScript before 5.6, it does not tell old errors from new ones, and lists them all
+
+**The old name**: After a rename or move, the answer lists the lines in the git repository that still have the old name: in docs, config, strings or other packages of a monorepo. TypeScript does not link them to the symbol, so they are unchanged, and some can be about something else
+- More than 10 lines are only counted
+- Outside a git repository there is no search
 
 ## File Operations
 
 ### rename_file
 **What**: Rename a file in its directory with automatic import path updates
 **Reach**: Files under the folder of the nearest `tsconfig.json`, including tests and scripts its `include` leaves out. Not other packages of a monorepo
-**Mocks**: Updates `vi.mock` and `jest.mock` paths written relative to the file, not those that go through an alias or a folder's index
+**Mocks**: Updates the paths in `vi.mock`, `jest.mock` and the like, also those that go through an alias or a folder's index
 
 **Example**: Rename service.ts to api-service.ts
 ```typescript
@@ -36,7 +51,7 @@ A name that is already taken is refused, and nothing changes.
 
 ### move_file
 **What**: Move file to different directory with automatic import path updates
-**Reach and mocks**: As in rename_file. The mock paths inside the moved file itself are not updated
+**Reach and mocks**: As in rename_file. The mock paths inside the moved file itself are updated too
 
 **Example**: Move src/old/service.ts → src/new/service.ts
 ```typescript
@@ -75,6 +90,9 @@ Result: Moves each file into src/utils under its own name + updates all imports 
 
 ## Code Quality
 
+Each of these takes a file, or a folder to do every source file in it with one call. The
+answer for a folder has a line for each file that changed or has something left.
+
 ### organize_imports
 **What**: Sort imports + remove unused imports
 **Safe**: Keeps side-effect imports
@@ -99,7 +117,7 @@ import './styles.css';               // Side-effect import kept
 **Errors left**: An error without a fix, such as a wrong type, stays, and the message lists it with its line
 **Preview**: Runs the same rounds and writes nothing. It does not list the errors that would be left
 **Line numbers**: When the fixes took more than one round, a later round's edits refer to the text after the earlier rounds' edits, not to the original file
-**Side effects**: The fixes for unused code, which TypeScript offers when `noUnusedLocals` or `noUnusedParameters` makes it an error, keep what remove_unused keeps, and also a variable whose assignments may have side effects (`handle = setInterval(…)`), along with those assignments. Each is named in the message, e.g. `Kept 1 unused declaration whose assignments may have side effects: handle (line 2)`
+**Side effects**: The fixes for unused code, which TypeScript offers when `noUnusedLocals` or `noUnusedParameters` makes it an error, keep what remove_unused keeps, such as the parameters that callers may still pass, and also a variable whose assignments may have side effects (`handle = setInterval(…)`), along with those assignments. Each is named in the message, e.g. `Kept 1 unused declaration whose assignments may have side effects: handle (line 2)`
 
 **Common fixes**:
 - Export a declaration that another module imports (TS2459)
@@ -108,8 +126,11 @@ import './styles.css';               // Side-effect import kept
 ### remove_unused
 **What**: Remove unused imports, variables and functions
 **Strict options**: Also works when `noUnusedLocals` or `noUnusedParameters` makes unused code an error
-**Imports**: Removes each unused import binding: a whole import, or one name of several
+**Imports**: Removes each unused import binding: a whole import, or one name of several. For a single file, the answer says whether a module that is no longer imported was still loaded. TypeScript leaves an unused import out of the compiled code, except with `verbatimModuleSyntax`
+**Rounds**: What only the removed code used goes too, and so on until nothing unused is left
+**Exports**: Stay. For a single file, the answer names those that no other file uses
 **Side effects**: Keeps an unused declaration whose initializer may have side effects (a call, `new`, `await`, `yield`, an assignment, `++`/`--`, `delete`, a tagged template) and names each one kept, e.g. `Kept 1 unused declaration whose initializer may have side effects: server (line 4)`. A destructured name's default or computed key counts too, and so does a private class property's initializer
+**Parameters**: Stay, as a framework or another file may still pass them: without `request`, `GET(request, { params })` would take the request for the second one. The answer names them. Only a function that no other file can reach loses one, when no call passes it
 **Removed whole**: A declaration inside something removed whole, such as an unused function, still goes with it
 
 **Limits**:
@@ -126,14 +147,17 @@ import './styles.css';               // Side-effect import kept
 **What**: TypeScript-aware symbol renaming with automatic import/export updates
 **vs Edit**: Updates every reference, including imports, re-exports and type references
 **Reach**: Files under the folder of the nearest `tsconfig.json`, including tests and scripts its `include` leaves out. Not other packages of a monorepo
-**vs grep/sed**: Compiler-aware, prevents breaking references. Comments and strings are left alone
+**vs grep/sed**: Compiler-aware, prevents breaking references. Comments and strings are left alone, and the answer lists those that have the old name
+**Any occurrence**: It does not matter whether `line` has the declaration, an import or a use. The rename always starts from the declaration
+**Short forms**: `{ user }` is a property and a variable in one, and only one of them gets the new name: `{ user: account }` for the variable, `{ account: user }` for the property. Renaming a variable that comes from `const { user } = props` leaves the property alone. A variable that a file exports this way, as in `export const { user } = config`, follows the property, with the files that import it
+**Mocks**: The names in the factory of a mock follow, as in `vi.mock('./users', () => ({ getUser: vi.fn() }))`. For a mock of another file that re-exports the symbol they do not, and the answer lists those lines
+**Without knowing the file**: `filePath` can also be the folder of the project. The server then finds the file that declares `text` at its top level. An exported name goes before one that only its own file can use, and when several files export it, the answer lists them
 
 **Example**: Rename 'calculateSum' to 'computeSum'
 ```typescript
 Input: {
   operation: "rename",
   filePath: "/path/to/project/src/math.ts",
-  line: 5,
   text: "calculateSum",
   name: "computeSum"
 }
@@ -147,15 +171,15 @@ Result: Updates every reference:
 
 ### extract_function
 **What**: Extract code to a function with auto-detected parameters
-**Placement**: At module scope, after the enclosing function, when TypeScript offers it
-**Preview**: Shows TypeScript's generated name (`newFunction`); `name` is applied when the edit is written
+**A block of lines**: Leave out `text` and give `line` and `endLine`, the first and last line of whole statements. What the rest of the function still needs comes back as the result, in a `const` when nothing assigns it later
+**Placement**: At module scope, after the enclosing function, when TypeScript offers it. Code that uses the `this` of a class becomes a method
+**When it cannot**: The answer has TypeScript's reason, such as `Cannot extract range containing conditional return statement.`
 
 **Example**: Extract "x + y" with name "addNumbers"
 ```typescript
 Input: {
   operation: "extract_function",
   filePath: "/path/to/project/src/calculate.ts",
-  line: 2,
   text: "x + y",
   name: "addNumbers"
 }
@@ -177,6 +201,48 @@ function addNumbers(x: number, y: number) {
 }
 ```
 
+**Example**: Extract lines 4 to 9
+```typescript
+Input: {
+  operation: "extract_function",
+  filePath: "/path/to/project/src/checkout.ts",
+  line: 4,
+  endLine: 9,
+  name: "discountFor"
+}
+
+// Before
+export function checkout(items: number[], tier: string) {
+  const subtotal = items.reduce((sum, item) => sum + item, 0);
+
+  let discount = 0;
+  if (tier === 'gold') {
+    discount = subtotal * 0.1;
+  } else if (subtotal > 200) {
+    discount = subtotal * 0.05;
+  }
+  return subtotal - discount;
+}
+
+// After
+export function checkout(items: number[], tier: string) {
+  const subtotal = items.reduce((sum, item) => sum + item, 0);
+
+  const discount = discountFor(tier, subtotal);
+  return subtotal - discount;
+}
+
+function discountFor(tier: string, subtotal: number) {
+  let discount = 0;
+  if (tier === 'gold') {
+    discount = subtotal * 0.1;
+  } else if (subtotal > 200) {
+    discount = subtotal * 0.05;
+  }
+  return discount;
+}
+```
+
 Auto-detects:
 - Parameters needed (x, y) and their types
 - Variables the extracted code changes
@@ -185,7 +251,8 @@ No return type is added; follow with infer_return_type if you want one.
 
 ### extract_constant
 **What**: Extract a literal or expression to a named constant
-**Scope**: The constant goes in the innermost enclosing scope, and only the selected occurrence is replaced
+**Scope**: A plain value, such as a number or a string, goes above the function, for the whole file to use. Anything else goes in the innermost enclosing scope: it can use names that are not declared further up, and an array or a regular expression would be shared by all calls. So does a plain value when code above the function may call it while the file loads, before the constant has its value
+**Elsewhere**: Only the selected occurrence is replaced. The answer lists where else the file has the value, as it can mean something else there
 **Preview**: Shows TypeScript's generated name (`newLocal`); `name` is applied when the edit is written
 
 **Example**: Extract 3.14159 with name "PI"
@@ -206,8 +273,9 @@ export function measure(radius: number) {
 }
 
 // After
+const PI = 3.14159;
+
 export function measure(radius: number) {
-  const PI = 3.14159;
   const area = PI * radius * radius;
   const circumference = 2 * 3.14159 * radius;
   return { area, circumference };
@@ -216,7 +284,7 @@ export function measure(radius: number) {
 
 ### extract_variable
 **What**: Extract an expression to a local `const`
-**Same as extract_constant**: Both write a `const` in the innermost enclosing scope
+**vs extract_constant**: Always writes the `const` in the innermost enclosing scope, also for a plain value
 
 ### move_to_file
 **What**: Move a top-level symbol to another file with automatic import updates
@@ -227,13 +295,12 @@ export function measure(radius: number) {
 Input: {
   operation: "move_to_file",
   filePath: "/path/to/project/src/utils.ts",
-  line: 10,
   text: "parseConfig",
   destinationPath: "/path/to/project/src/config/parser.ts"
 }
 
 Result: Moves parseConfig to new file + updates all imports:
-  ✓ Moves the full declaration
+  ✓ Moves the full declaration, and what only it uses
   ✓ Creates destination file (with directory) if needed
   ✓ Updates the imports of parseConfig, also in tests and scripts
   ✓ Updates its re-exports, and adds one next to an `export *` that covered it
@@ -245,30 +312,18 @@ Result: Moves parseConfig to new file + updates all imports:
 Input: {
   operation: "move_to_file",
   filePath: "/path/to/project/src/utils.ts",
-  line: 10,
   text: "parseConfig"
 }
 
 Result: Moves parseConfig to a new file, src/parseConfig.ts
 ```
 
-**With `includeHelpers: true`**: The types, constants and functions that only the moved code uses move with it, and the message names them. One that anything else uses stays. Without it all of them stay, exported where needed, and the new file imports them from the old one
-```typescript
-Input: {
-  operation: "move_to_file",
-  filePath: "/path/to/project/src/utils.ts",
-  line: 10,
-  text: "parseConfig",
-  destinationPath: "/path/to/project/src/config.ts",
-  includeHelpers: true
-}
-
-Result: Moved symbol to /path/to/project/src/config.ts, along with Config and DEFAULTS, which nothing else uses
-```
+**Helpers**: The types, constants and functions that only the moved code uses move with it, and the message names them: `along with Config and DEFAULTS, which nothing else uses`. One that anything else uses stays, exported where needed, and the new file imports it from the old one. With `includeHelpers: false` all of them stay. So they do without a `destinationPath` on TypeScript before 5.2, which would name the new file after the first helper
 
 ### infer_return_type
 **What**: Add the return type TypeScript infers as an explicit annotation
-**Whole file**: Leave out `line` and `text` to do every function and method at the top level of the file. Callbacks, functions inside others, and constants with a type of their own stay as they are
+**One function**: `text` is its name, also that of an arrow function in a constant or a property
+**Whole file**: Leave out `text` to do every function and method at the top level of the file. Callbacks, functions inside others, and constants with a type of their own stay as they are
 **Benefit**: Spells out object and union types too
 
 **Example**:
@@ -276,7 +331,6 @@ Result: Moved symbol to /path/to/project/src/config.ts, along with Config and DE
 Input: {
   operation: "infer_return_type",
   filePath: "/path/to/project/src/data.ts",
-  line: 1,
   text: "getData"
 }
 
@@ -299,13 +353,13 @@ export function getData(): { name: string; count: number; } {
 **What**: Find usages with type-aware analysis
 **Reach**: Files under the folder of the nearest `tsconfig.json`, including tests and scripts its `include` leaves out. Not other packages of a monorepo
 **vs grep**: Follows imports, re-exports and type-only imports, and skips unrelated text with the same name
+**Without knowing the file**: `filePath` can also be the folder of the project, as in rename
 
 **Example**: Find references to 'helper' function
 ```typescript
 Input: {
   operation: "find_references",
   filePath: "/path/to/project/src/utils.ts",
-  line: 1,
   text: "helper"
 }
 
@@ -362,7 +416,19 @@ Performs:
 - Regex patterns matched against each file's absolute path (the real path, when the project is reached through a symlink): `["src/main\\.ts$", "scripts/.*\\.ts$"]`
 - tsr follows imports from entry points to find used code
 - Anything not reachable = unused, and its file is deleted
-- Tests (`*.test.ts`, `*.spec.ts` and everything in `__tests__`) count without a pattern
+- What a tool finds by its name counts without a pattern: tests (`*.test.ts`, `*.spec.ts`,
+  `*.cy.ts`, `*.bench.ts`, `*.test-d.ts` and everything in `__tests__`), everything in
+  `__mocks__`, `*.stories.ts` and `*.config.ts`, also with another source file ending
+- So does every file that is named by its path in `package.json`, a `*.config.*` file, a
+  shell script, a `.toml` or `.yml` file, a `Dockerfile`, a `Makefile` or a `Procfile` in the
+  project root, or in a GitHub workflow. `dist/cli.js` stands for its source file when
+  `outDir` in `tsconfig.json` is `dist`
+- Besides imports, these count as a use of a file: `require()`, the type
+  `import('./user').User`, a relative path such as the one in
+  `new URL('./worker.ts', import.meta.url)`, and a path in a call that runs or reads files,
+  such as `spawn('bun', ['scripts/run.ts'])`
+- `.vue`, `.svelte`, `.astro`, `.mdx` and `.html` files are not looked at, but what they
+  import counts as used
 - So do the source files under `directory` that `tsconfig.json` leaves out, such as scripts.
   They are not changed, and what they use stays. Those in `node_modules`, `dist` and
   dot-directories are not looked at
@@ -396,18 +462,29 @@ Input: {
 
 Result:
 - Removes unused exports (via tsr). One that its own file still uses only loses `export`
+- Keeps values that come from a call, such as `export const server = app.listen(3000)`, as
+  remove_unused does, and names those that nothing uses
 - Deletes files not reachable from the entry points
 - Organizes imports in remaining files
 ```
 
-**Preview**: With `deleteUnusedFiles`, tsr runs without writing and the message carries
-its report, or says it found nothing to remove. Without it, the preview only counts the
-files and lists no edits.
-**Failures**: Any tsr failure, its 60-second timeout included, is reported as a failure.
-A real run that fails part-way is not rolled back: what tsr or the import sweep already
-wrote or deleted stays that way.
-**Large runs**: When more than 20 files change, `filesChanged` lists the first 20 with a
-placeholder edit instead of their edits.
+**Preview**: With `deleteUnusedFiles`, nothing is written, and `filesChanged` has the exact code
+that would go. The message lists the files that go, the exports that go, and the names that
+only lose `export` because their own file still uses them. It also says
+- which unused values stay, because the call they come from may be needed
+- which files everything was traced from
+- where else the repository has the names of what goes
+- which lines load files by a path that is only known when they run, such as
+  ``import(`./${name}.js`)``: what those load can look unused
+- what only tests use, which stays. Left out when finding it takes more than 20 seconds
+- what is unused inside the files, in a project of up to 100 files. remove_unused takes that out
+
+Without `deleteUnusedFiles`, the preview only counts the files and lists no edits.
+**Failures**: tsr only finds the unused code, and the server writes the changes once it has
+finished. So when tsr fails, its 60-second timeout included, nothing has changed. A failure
+while writing is not rolled back.
+**Large runs**: When more than 20 files change, or the removed code is longer than 20,000
+characters, `filesChanged` lists the first 20 files with a placeholder instead of their edits.
 
 ### restart_tsserver
 **What**: Restart TypeScript server to refresh project state
@@ -426,14 +503,13 @@ For destructive operations:
 ### Verify Before Refactoring
 Use find_references to understand impact:
 ```typescript
-{ operation: "find_references", filePath: "/path/to/project/src/util.ts", line: 10, text: "helper" }
+{ operation: "find_references", filePath: "/path/to/project/src/util.ts", text: "helper" }
 ```
 
 ### Chain Operations
 Common workflows:
-1. Rename → organize_imports → fix_all
+1. Rename or move → fix_all on a file for which the answer lists type errors
 2. Move a module → refactor_module (moves, then organizes and fixes automatically)
-3. Extract → organize_imports
 
 ### Performance Tips
 - cleanup_codebase is expensive (organizes every file under the directory) - use on-demand

@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type { RefactorResult } from '../language-servers/typescript/tsserver-client.js';
 import { formatValidationError } from '../utils/validation-error.js';
 import type { FileDiscovery } from './shared/file-discovery.js';
-import type { FileMover } from './shared/file-mover.js';
+import { describeOldNames, type FileMover } from './shared/file-mover.js';
 import type { TSServerGuard } from './shared/tsserver-guard.js';
 
 export const moveFileSchema = z.object({
@@ -45,9 +45,16 @@ export class MoveFileOperation {
         'import updates',
       );
 
+      const oldNames =
+        result.success && !validated.preview
+          ? await describeOldNames([
+              { source: sourcePath, destination: destinationPath },
+            ])
+          : '';
+
       return {
         ...result,
-        message: result.message + warningMessage,
+        message: result.message + oldNames + warningMessage,
       };
     } catch (error) {
       if (error instanceof z.ZodError) {

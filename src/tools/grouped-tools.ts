@@ -108,9 +108,9 @@ export const fileOperationsTool: GroupedTool = {
   title: 'File Operations',
   description: `Rename/move TypeScript files and update the imports that point at them, also in tests and scripts that tsconfig.json leaves out.
 
-vs Edit/Bash: They break imports. This also updates re-exports, dynamic imports and relative vi.mock/jest.mock paths.
+vs Edit/Bash: They break imports. This also updates re-exports, dynamic imports and the paths in vi.mock/jest.mock.
 
-Not updated: other packages in a monorepo, mock paths that go through an alias or a folder's index, and the mock paths inside a file moved to another folder. Search for those afterwards.
+Not updated: other packages in a monorepo. The answer lists the lines that still have the old name, and the type errors the move caused, so no grep or tsc is needed afterwards.
 
 Use when: Renaming/moving TS/JS files. Always use this, not mv/Edit.`,
   annotations: {
@@ -191,7 +191,7 @@ Use when: Renaming/moving TS/JS files. Always use this, not mv/Edit.`,
 export const codeQualityTool: GroupedTool = {
   name: 'code_quality',
   title: 'Code Quality',
-  description: `Fix the TypeScript errors that have a quick fix + organize imports + remove unused code in one file.
+  description: `Fix the TypeScript errors that have a quick fix + organize imports + remove unused code, in one file or with one call in every file of a folder.
 
 vs Manual: Compiler-verified, preserves side-effects, finds hidden issues. An error without a quick fix, such as a wrong type, stays, and the result lists it.
 
@@ -211,7 +211,9 @@ Use when: After refactoring or before commits. Use proactively.`,
       OperationName.FIX_ALL,
       OperationName.REMOVE_UNUSED,
     ]),
-    filePath: absolutePath.describe('Absolute path of the file to act on.'),
+    filePath: absolutePath.describe(
+      'Absolute path of the file to act on, or of a folder to do every source file in it.',
+    ),
     preview: z.boolean().optional(),
   }),
   async execute(args, registry) {
@@ -223,11 +225,11 @@ Use when: After refactoring or before commits. Use proactively.`,
 export const refactoringTool: GroupedTool = {
   name: 'refactoring',
   title: 'Refactoring',
-  description: `Rename symbols, extract functions, constants or variables, move symbols to files (auto-updates imports), or write out inferred return types: of one function, or without line and text of every function in the file at once.
+  description: `Rename symbols, extract functions (also a block of lines), constants or variables, move symbols to files (auto-updates imports), or write out inferred return types: of one function, or without text of every function in the file at once. A name is enough to find a symbol in its file, and for rename in the whole project: no need to search for it first.
 
 vs Edit: under the folder of tsconfig.json, rename updates every reference (imports, JSDoc, dynamic imports) and move_to_file every import and re-export, also in tests and scripts that tsconfig.json leaves out.
 
-Not updated: other packages in a monorepo. Search for those afterwards. move_to_file names the lines it could not follow in its message.
+Not updated: other packages in a monorepo. The answer lists the lines that still have the old name, and the type errors the change caused, so no grep or tsc is needed afterwards.
 
 Left behind by move_to_file unless you pass includeHelpers: true: the types, constants and functions that only the moved code uses.
 
@@ -254,21 +256,31 @@ Use when: Renaming, extracting, or moving symbols between files, or adding retur
         OperationName.MOVE_TO_FILE,
         OperationName.INFER_RETURN_TYPE,
       ]),
-      filePath: absolutePath.describe('Absolute path of the file to act on.'),
+      filePath: absolutePath.describe(
+        'Absolute path of the file to act on. For rename, when you do not know which file declares the symbol: the absolute path of the project folder.',
+      ),
       line: z
         .number()
         .int()
         .positive('Line must be a positive integer')
         .optional()
         .describe(
-          '1-based line the text is on. Required, as is text, except that infer_return_type without both adds the return type of every function in the file.',
+          '1-based line the text is on. Only needed when the file has the text in more than one place, or with endLine.',
+        ),
+      endLine: z
+        .number()
+        .int()
+        .positive('End line must be a positive integer')
+        .optional()
+        .describe(
+          'For extract_function: extract the whole lines from line up to and including this one. Leave out text.',
         ),
       text: z
         .string()
         .min(1, 'Text cannot be empty')
         .optional()
         .describe(
-          'Exact text to act on, within one line: the name of the symbol, or the expression to extract. The first whole-word match on the line is used. A block of several lines cannot be extracted: edit it by hand. For infer_return_type on an arrow function, pass its parameter list, e.g. "(id: string)" or "()", not its name.',
+          'Exact text to act on, within one line: the name of the symbol, or the expression to extract. The first whole-word match on the line is used. Without it, infer_return_type does every function in the file.',
         ),
       name: z
         .string()
@@ -301,19 +313,18 @@ Use when: Renaming, extracting, or moving symbols between files, or adding retur
         message: `name is required for ${OperationName.RENAME} operation`,
       },
     )
-    .superRefine(({ operation, line, text }, ctx) => {
+    .superRefine(({ operation, line, endLine, text }, ctx) => {
       const isWholeFile =
-        operation === OperationName.INFER_RETURN_TYPE &&
-        line === undefined &&
-        text === undefined;
-      if (isWholeFile) return;
-      for (const [field, value] of Object.entries({ line, text })) {
-        if (value !== undefined) continue;
-        ctx.addIssue({
-          code: 'custom',
-          message: `${field} is required for ${operation} operation`,
-        });
-      }
+        operation === OperationName.INFER_RETURN_TYPE && line === undefined;
+      const isBlock =
+        operation === OperationName.EXTRACT_FUNCTION &&
+        line !== undefined &&
+        endLine !== undefined;
+      if (text !== undefined || isWholeFile || isBlock) return;
+      ctx.addIssue({
+        code: 'custom',
+        message: `text is required for ${operation} operation`,
+      });
     }),
   async execute(args, registry) {
     return runOperation(refactoringTool, args, registry);
@@ -328,7 +339,7 @@ export const workspaceTool: GroupedTool = {
 
 vs grep: Follows a symbol that a re-export renames, and skips comments, strings and other symbols with the same name. Does not search other packages in a monorepo. ⚠️ Can DELETE.
 
-Use when: Before renaming/refactoring. Use find_references first to see impact. To find the dead code of a project, do not read its files first: start with cleanup_codebase, deleteUnusedFiles and preview: true. It follows every import, also those of tests and scripts, lists the unused exports and files, and changes nothing.`,
+Use when: Before renaming/refactoring. Use find_references first to see impact. To find the dead code of a project, do not read its files first: start with cleanup_codebase, deleteUnusedFiles and preview: true. It follows every import, also those of tests and scripts, and changes nothing. The answer has the exact code that goes, what else mentions it, what only tests use, and what is unused inside the files.`,
   annotations: {
     readOnlyHint: false,
     destructiveHint: true, // cleanup_codebase can delete files
@@ -350,7 +361,7 @@ Use when: Before renaming/refactoring. Use find_references first to see impact. 
       filePath: absolutePath
         .optional()
         .describe(
-          'Required for find_references: absolute path of the file holding the symbol.',
+          'Required for find_references: absolute path of the file holding the symbol, or of the project folder when you do not know which file declares it.',
         ),
       line: z
         .number()
@@ -358,7 +369,7 @@ Use when: Before renaming/refactoring. Use find_references first to see impact. 
         .positive()
         .optional()
         .describe(
-          'Required for find_references: 1-based line the symbol appears on.',
+          'For find_references: 1-based line the symbol appears on. Only needed when the file declares it in more than one place.',
         ),
       text: z
         .string()
@@ -390,7 +401,7 @@ Use when: Before renaming/refactoring. Use find_references first to see impact. 
         .array(z.string())
         .optional()
         .describe(
-          'Required by cleanup_codebase when deleteUnusedFiles is true, except in a preview, which without it starts from main, index, app and server files. Regex patterns for the files reachability is traced from, e.g. ["src/main\\\\.ts$"]. Tests, and files that tsconfig.json leaves out, count without a pattern.',
+          'Required by cleanup_codebase when deleteUnusedFiles is true, except in a preview, which without it starts from main, index, app and server files. Regex patterns for the files reachability is traced from, e.g. ["src/main\\\\.ts$"]. Tests, config files, what package.json names by path, and files that tsconfig.json leaves out count without a pattern.',
         ),
       preview: z
         .boolean()
@@ -408,7 +419,6 @@ Use when: Before renaming/refactoring. Use find_references first to see impact. 
 
       if (data.operation === OperationName.FIND_REFERENCES) {
         if (!data.filePath) return missing('filePath');
-        if (data.line === undefined) return missing('line');
         if (!data.text) return missing('text');
       }
       if (data.operation === OperationName.REFACTOR_MODULE) {

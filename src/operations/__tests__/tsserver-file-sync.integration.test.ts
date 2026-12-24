@@ -152,7 +152,7 @@ describe('tsserver view of files changed on disk', () => {
   // After moving a file with 1,000 importers, the next call timed out
   it('should not send the importers of a moved file one by one', async () => {
     // Arrange
-    const importers = Array.from({ length: 10 }, (_, index) =>
+    const importers = Array.from({ length: 30 }, (_, index) =>
       join(testDir, 'src', `importer${index}.ts`),
     );
     for (const path of importers) {

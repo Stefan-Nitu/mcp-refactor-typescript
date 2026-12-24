@@ -37,7 +37,7 @@ function toolResponse(response: Record<string, unknown>, failed: boolean) {
     content: [
       {
         type: 'text' as const,
-        text: JSON.stringify(response, null, 2),
+        text: JSON.stringify(response),
       },
     ],
     isError: failed,
@@ -63,7 +63,7 @@ function createServer(skills: SkillCatalog): McpServer {
 - rename a symbol, extract a function, constant or variable, move a declaration to another file, or add return types: refactoring
 - organize imports, fix TypeScript errors or remove unused code: code_quality
 - list every reference to a symbol before changing it, or the dead code of a project: workspace (find_references, cleanup_codebase)
-Every path must be absolute. The answer lists every edit it made. preview: true makes none, which is worth an extra call only before workspace's cleanup_codebase with deleteUnusedFiles: true, as that deletes files.
+Every path must be absolute. The answer lists every edit it made, the type errors it caused and where the old name is left, so no tsc or grep is needed afterwards. preview: true makes none, which is worth an extra call only before workspace's cleanup_codebase with deleteUnusedFiles: true, as that deletes files.
 Every operation, with examples: the operations://catalog resource.`,
     },
   );

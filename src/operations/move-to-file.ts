@@ -14,17 +14,23 @@ import type {
   TSFileEdit,
   TSRefactorEditInfo,
   TSRefactorInfo,
+  TSReferencesResponse,
 } from '../language-servers/typescript/tsserver-types.js';
 import { logger } from '../utils/logger.js';
 import { formatValidationError } from '../utils/validation-error.js';
-import type { EditApplicator } from './shared/edit-applicator.js';
+import {
+  type EditApplicator,
+  keepEmptyBraces,
+} from './shared/edit-applicator.js';
 import type { FileDiscovery } from './shared/file-discovery.js';
 import type { FileOperations } from './shared/file-operations.js';
 import type { FormatConfigurator } from './shared/format-configurator.js';
+import { describeMentions } from './shared/mentions.js';
 import type { ModuleSpecifierPreference } from './shared/module-specifier-preference.js';
 import { copyForMove } from './shared/move-copy.js';
 import {
   followMovedExports,
+  type MovedExports,
   movedExports,
 } from './shared/moved-export-follower.js';
 import { detectQuoteStyle } from './shared/quote-style.js';
@@ -34,7 +40,7 @@ import type { TSServerGuard } from './shared/tsserver-guard.js';
 
 export const moveToFileSchema = z.object({
   filePath: z.string().min(1, 'File path cannot be empty'),
-  line: z.number().int().positive('Line must be a positive integer'),
+  line: z.number().int().positive('Line must be a positive integer').optional(),
   text: z.string().min(1, 'Text cannot be empty'),
   destinationPath: z.string().optional(),
   includeHelpers: z.boolean().optional(),
@@ -56,14 +62,14 @@ export class MoveToFileOperation {
   async execute(input: Record<string, unknown>): Promise<RefactorResult> {
     try {
       const validated = moveToFileSchema.parse(input);
-      const { line, text, destinationPath } = validated;
+      const { text, destinationPath } = validated;
       const filePath = this.fileOps.resolvePath(validated.filePath);
 
       const lines = await this.fileOps.readLines(filePath);
-      const positionResult = this.textConverter.findTextPosition(
+      const positionResult = await this.textConverter.locate(
+        filePath,
         lines,
-        line,
-        text,
+        validated,
       );
 
       if (!positionResult.success) {
@@ -87,6 +93,11 @@ export class MoveToFileOperation {
         text,
       );
 
+      // Not all of these change: a file can import the symbol through another
+      const references = await this.tsServer.sendRequest<TSReferencesResponse>(
+        'references',
+        { file: filePath, line: startLine, offset: startColumn },
+      );
       const selection = {
         file: filePath,
         startLine,
@@ -94,16 +105,17 @@ export class MoveToFileOperation {
         endLine,
         endOffset: endColumn,
       };
+      const resolvedDestination = destinationPath
+        ? this.fileOps.resolvePath(destinationPath)
+        : await this.nameNewFile(selection);
       const copy = await copyForMove(
         this.tsServer,
         filePath,
         lines.join('\n'),
         { line: startLine, offset: startColumn },
-        validated.includeHelpers ?? false,
+        // An older TypeScript names the new file after the first helper
+        validated.includeHelpers ?? resolvedDestination !== undefined,
       );
-      const resolvedDestination = destinationPath
-        ? this.fileOps.resolvePath(destinationPath)
-        : copy && (await this.nameNewFile(selection));
       const existingDestination =
         resolvedDestination && existsSync(resolvedDestination)
           ? resolvedDestination
@@ -125,7 +137,7 @@ export class MoveToFileOperation {
       if (!refactors || refactors.length === 0) {
         return {
           success: false,
-          message: `Cannot move symbol: No refactorings available for "${text}" at ${filePath}:${line}
+          message: `Cannot move symbol: No refactorings available for "${text}" at ${filePath}:${startLine}
 
 Try:
   1. Select a top-level declaration (function, class, type, interface, const)
@@ -146,7 +158,7 @@ Try:
         const available = refactors.map((r) => r.name).join(', ');
         return {
           success: false,
-          message: `"${refactorName}" not available for "${text}" at ${filePath}:${line}
+          message: `"${refactorName}" not available for "${text}" at ${filePath}:${startLine}
 
 Available refactorings: ${available}
 
@@ -217,6 +229,10 @@ This might indicate:
         };
       }
 
+      for (const edit of edits.edits) {
+        edit.textChanges = keepEmptyBraces(lines.join('\n'), edit.textChanges);
+      }
+
       const fileEdits = await this.addOtherProjects(
         copy ? copy.restore(edits.edits) : edits.edits,
         request,
@@ -227,7 +243,7 @@ This might indicate:
         copy?.text ?? lines.join('\n'),
         existingDestination,
       );
-      const unclear = await this.addReexports(
+      const { unclear, moved } = await this.addReexports(
         fileEdits,
         filePath,
         lines,
@@ -324,9 +340,18 @@ This might indicate:
         };
       }
 
+      const mentions = moved.has(text)
+        ? await describeMentions([text], dirname(filePath), [
+            ...filesChanged.map(({ path }) => path),
+            ...(references?.refs ?? []).map(
+              ({ file, start }) => `${file}:${start.line}`,
+            ),
+          ])
+        : '';
+
       return {
         success: true,
-        message: `Moved symbol to ${destinationPath || 'new file'}${helpersMessage}${warningMessage}`,
+        message: `Moved symbol to ${destinationPath || 'new file'}${helpersMessage}${mentions}${warningMessage}`,
         filesChanged,
         nextActions: ['organize_imports - Clean up imports in affected files'],
       };
@@ -402,14 +427,15 @@ Try:
 
   /**
    * TypeScript only moves `import` statements along. This adds the re-exports
-   * and dynamic imports to `edits`, and returns the lines to check by hand.
+   * and dynamic imports to `edits`, and returns the lines to check by hand and
+   * the exports that moved.
    */
   private async addReexports(
     edits: TSFileEdit[],
     filePath: string,
     lines: string[],
     destination = edits.find(({ fileName }) => !existsSync(fileName))?.fileName,
-  ): Promise<string[]> {
+  ): Promise<{ unclear: string[]; moved: MovedExports }> {
     const editOf = (path: string) =>
       edits.find(({ fileName }) => this.fileOps.resolvePath(fileName) === path);
     const linesAfter = this.editApplicator.applyEdits(
@@ -421,7 +447,7 @@ Try:
       lines.join('\n'),
       linesAfter.join('\n'),
     );
-    if (!destination || moved.size === 0) return [];
+    if (!destination || moved.size === 0) return { unclear: [], moved };
 
     // Renaming the file would change every path that leads to it, so tsserver
     // finds them all here, with what each becomes
@@ -454,6 +480,6 @@ Try:
         unclear.push(`${path}:${line}: ${fileLines[line - 1].trim()}`);
       }
     }
-    return unclear;
+    return { unclear, moved };
   }
 }

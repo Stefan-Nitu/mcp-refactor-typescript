@@ -21,7 +21,7 @@ import type { TSServerGuard } from './shared/tsserver-guard.js';
 
 const extractVariableSchema = z.object({
   filePath: z.string().min(1, 'File path cannot be empty'),
-  line: z.number().int().positive('Line must be a positive integer'),
+  line: z.number().int().positive('Line must be a positive integer').optional(),
   text: z.string().min(1, 'Text cannot be empty'),
   name: z.string().optional(),
   preview: z.boolean().optional(),
@@ -41,14 +41,14 @@ export class ExtractVariableOperation implements Operation {
   async execute(input: Record<string, unknown>): Promise<RefactorResult> {
     try {
       const validated = extractVariableSchema.parse(input);
-      const { line, text, name: variableName } = validated;
+      const { name: variableName } = validated;
       const filePath = this.fileOps.resolvePath(validated.filePath);
 
       const lines = await this.fileOps.readLines(filePath);
-      const positionResult = this.textConverter.findTextPosition(
+      const positionResult = await this.textConverter.locate(
+        filePath,
         lines,
-        line,
-        text,
+        validated,
       );
 
       if (!positionResult.success) {

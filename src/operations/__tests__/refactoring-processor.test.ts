@@ -6,7 +6,7 @@ describe('RefactoringProcessor', () => {
   describe('const declarations', () => {
     it('should find generated const declaration in changes', () => {
       // Arrange
-      const processor = new RefactoringProcessor('const');
+      const processor = new RefactoringProcessor();
       const changes: TSTextChange[] = [
         {
           start: { line: 2, offset: 1 },
@@ -28,7 +28,7 @@ describe('RefactoringProcessor', () => {
 
     it('should return null when no const declaration found', () => {
       // Arrange
-      const processor = new RefactoringProcessor('const');
+      const processor = new RefactoringProcessor();
       const changes: TSTextChange[] = [
         {
           start: { line: 1, offset: 5 },
@@ -46,7 +46,7 @@ describe('RefactoringProcessor', () => {
 
     it('should handle multi-line changes with const on second line', () => {
       // Arrange
-      const processor = new RefactoringProcessor('const');
+      const processor = new RefactoringProcessor();
       const changes: TSTextChange[] = [
         {
           start: { line: 5, offset: 1 },
@@ -67,52 +67,10 @@ describe('RefactoringProcessor', () => {
     });
   });
 
-  describe('function declarations', () => {
-    it('should find generated function declaration in changes', () => {
-      // Arrange
-      const processor = new RefactoringProcessor('function');
-      const changes: TSTextChange[] = [
-        {
-          start: { line: 10, offset: 1 },
-          end: { line: 10, offset: 1 },
-          newText: 'function newFunction() {\n  return 42;\n}\n',
-        },
-      ];
-
-      // Act
-      const result = processor.findDeclaration(changes);
-
-      // Assert
-      expect(result).toEqual({
-        name: 'newFunction',
-        line: 10,
-        column: 10,
-      });
-    });
-
-    it('should return null when no function declaration found', () => {
-      // Arrange
-      const processor = new RefactoringProcessor('function');
-      const changes: TSTextChange[] = [
-        {
-          start: { line: 1, offset: 1 },
-          end: { line: 1, offset: 10 },
-          newText: 'myFunc()',
-        },
-      ];
-
-      // Act
-      const result = processor.findDeclaration(changes);
-
-      // Assert
-      expect(result).toBeNull();
-    });
-  });
-
   describe('multiple changes', () => {
     it('should find declaration in first matching change', () => {
       // Arrange
-      const processor = new RefactoringProcessor('const');
+      const processor = new RefactoringProcessor();
       const changes: TSTextChange[] = [
         {
           start: { line: 1, offset: 5 },
@@ -146,7 +104,7 @@ describe('RefactoringProcessor', () => {
   describe('updateFilesChangedAfterRename', () => {
     it('should update edits with renamed identifier', () => {
       // Arrange
-      const processor = new RefactoringProcessor('const');
+      const processor = new RefactoringProcessor();
       const filesChanged = [
         {
           file: 'test.ts',
@@ -173,7 +131,7 @@ describe('RefactoringProcessor', () => {
 
     it('should only update edits in the specified file', () => {
       // Arrange
-      const processor = new RefactoringProcessor('const');
+      const processor = new RefactoringProcessor();
       const filesChanged = [
         {
           file: 'test1.ts',
@@ -202,7 +160,7 @@ describe('RefactoringProcessor', () => {
 
     it('should only replace whole word matches', () => {
       // Arrange
-      const processor = new RefactoringProcessor('function');
+      const processor = new RefactoringProcessor();
       const filesChanged = [
         {
           file: 'test.ts',

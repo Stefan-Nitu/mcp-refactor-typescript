@@ -167,6 +167,20 @@ Windows, where Node writes to pipes synchronously.
 pipe never finishes. Here none is, because stderr is non-blocking: Node switches it as
 soon as anything reads `process.stderr`, and `assert`, which sonic-boom loads, does.
 
+## tsserver knows no path alias in a file that `tsconfig.json` leaves out
+
+It puts such a file, a test for instance, in an inferred project with default options. An
+import through `@/users` did not resolve there, so `rename` and `find_references` missed
+it without a word. `FileDiscovery` now sends the `paths` of the nearest `tsconfig.json`
+with `compilerOptionsForInferredProjects`. Send only those: with every option of a NodeNext
+project plus `allowImportingTsExtensions`, the file moves turned `.js` imports into `.ts`.
+
+## The entry point of `tsr` cannot be loaded
+
+`dist/main.js` exports `Config` and `Logger`, which are only types, so `import 'tsr'` fails
+in every runtime with a missing export. `shared/tsr-runner.ts` loads `dist/tsr.js` next to
+it by its path, because the package's `exports` hide that file.
+
 ## A code fix with no `fixId` never comes back from `getCombinedCodeFix`
 
 `getCodeFixes` returns every fix for a diagnostic, but only a fix that belongs to a

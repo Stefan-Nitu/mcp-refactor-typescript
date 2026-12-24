@@ -19,7 +19,7 @@ import type { TSServerGuard } from './shared/tsserver-guard.js';
 
 export const findReferencesSchema = z.object({
   filePath: z.string().min(1, 'File path cannot be empty'),
-  line: z.number().int().positive('Line must be a positive integer'),
+  line: z.number().int().positive('Line must be a positive integer').optional(),
   text: z.string().min(1, 'Text cannot be empty'),
 });
 
@@ -35,13 +35,20 @@ export class FindReferencesOperation {
   async execute(input: Record<string, unknown>): Promise<RefactorResult> {
     try {
       const validated = findReferencesSchema.parse(input);
-      const filePath = this.fileOps.resolvePath(validated.filePath);
+      const target = await this.fileDiscovery.fileDeclaring(
+        this.fileOps.resolvePath(validated.filePath),
+        validated.text,
+      );
+      if (!target.success) {
+        return { success: false, message: target.message, filesChanged: [] };
+      }
+      const { filePath } = target;
 
       const lines = await this.fileOps.readLines(filePath);
-      const positionResult = this.textConverter.findTextPosition(
+      const positionResult = await this.textConverter.locate(
+        filePath,
         lines,
-        validated.line,
-        validated.text,
+        validated,
       );
 
       if (!positionResult.success) {
@@ -52,19 +59,24 @@ export class FindReferencesOperation {
         };
       }
 
-      const column = positionResult.startColumn;
-
       const guardResult = await this.tsServerGuard.ensureReady();
       if (guardResult) return guardResult;
 
-      await this.fileDiscovery.discoverRelatedFiles(filePath, validated.text);
+      await this.fileDiscovery.discoverUsers(
+        filePath,
+        {
+          line: positionResult.startLine,
+          offset: positionResult.startColumn,
+        },
+        validated.text,
+      );
 
       const references = await this.tsServer.sendRequest<TSReferencesResponse>(
         'references',
         {
           file: filePath,
-          line: validated.line,
-          offset: column,
+          line: positionResult.startLine,
+          offset: positionResult.startColumn,
         },
       );
 
@@ -90,8 +102,10 @@ export class FindReferencesOperation {
 
       for (const [file, refs] of fileGroups) {
         message += `\n${file}:\n`;
+        // Not the text of tsserver, which can have a file as a copy
+        const text = await this.fileOps.readLines(file);
         for (const ref of refs) {
-          message += `  • Line ${ref.start.line}: ${ref.lineText.trim()}\n`;
+          message += `  • Line ${ref.start.line}: ${text[ref.start.line - 1].trim()}\n`;
         }
       }
 

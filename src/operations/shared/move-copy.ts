@@ -20,12 +20,12 @@ export interface MoveCopy {
 
 /**
  * Prepares a copy of the source for tsserver to compute a move on, or returns
- * nothing when it can take the file as it is.
+ * nothing when there is no code at the position.
  *
- * TypeScript moves one range of a file. So in the copy, all that moves is
- * blanked out in place and repeated at the end, where it is one range, and
- * everything that stays keeps its position. The copy also spells out the uses
- * that TypeScript overlooks.
+ * TypeScript moves one range of a file, with the blank lines above it. So in the
+ * copy, all that moves is blanked out in place and repeated at the end, where it
+ * is one range with nothing above, and everything that stays keeps its position.
+ * The copy also spells out the uses that TypeScript overlooks.
  */
 export async function copyForMove(
   tsServer: TypeScriptServer,
@@ -64,20 +64,10 @@ export async function copyForMove(
     file,
     moving,
   );
-  const isOverlooking = [
-    byMoved,
-    byRest.values,
-    byRest.types,
-    patterns,
-    exportNames,
-  ].some((uses) => uses.length > 0);
-  if (!isOverlooking && (!includeHelpers || moving.size === 1)) {
-    return undefined;
-  }
 
   const parts = file.statements
     .filter((statement) => moving.has(statement))
-    .map((statement) => partOf(ts, file, statement, includeHelpers));
+    .map((statement) => partOf(ts, file, statement));
 
   let rest = text;
   const replace = (start: number, replacement: string): void => {
@@ -193,15 +183,13 @@ function partOf(
   ts: TypeScriptModule,
   file: SourceFile,
   statement: Statement,
-  leavesFileComments: boolean,
 ): { start: number; end: number } {
   let start = statement.getStart();
   const above = ts.getLeadingCommentRanges(file.text, statement.pos) ?? [];
   for (const comment of above.reverse()) {
     // Behind a blank line it is the file's, such as a copyright notice.
     // TypeScript by itself takes that along too
-    const between = file.text.slice(comment.end, start);
-    if (leavesFileComments && /\n\s*\n/.test(between)) break;
+    if (/\n\s*\n/.test(file.text.slice(comment.end, start))) break;
     start = comment.pos;
   }
   const behind = ts.getTrailingCommentRanges(file.text, statement.end);

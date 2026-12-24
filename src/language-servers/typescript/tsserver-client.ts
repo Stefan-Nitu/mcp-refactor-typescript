@@ -90,6 +90,7 @@ export class TypeScriptServer {
   // tsserver takes an open file's content from the client and stops reading
   // it from disk, so every later write has to be sent again - see syncOpenFiles
   private openFiles = new Map<string, SentFile>();
+  private inferredOptions = '';
 
   constructor(
     private readonly resolveTsserver: (
@@ -180,16 +181,8 @@ export class TypeScriptServer {
       },
     });
 
-    // For the files that tsconfig.json leaves out, which tsserver would
-    // otherwise give imports ending in .js where theirs end in .ts. The other
-    // two are its own defaults, which any options sent here replace
-    this.send('compilerOptionsForInferredProjects', {
-      options: {
-        allowImportingTsExtensions: true,
-        allowJs: true,
-        jsx: 'preserve',
-      },
-    });
+    this.inferredOptions = '';
+    this.configureInferredProjects({});
 
     this.running = true;
 
@@ -333,6 +326,28 @@ export class TypeScriptServer {
     });
   }
 
+  /**
+   * Sets the compiler options for the files that tsconfig.json leaves out, such
+   * as tests. tsserver opens them in a project of their own, which it calls
+   * inferred, and which knows no path alias. Without allowImportingTsExtensions
+   * it would give them imports ending in .js where theirs end in .ts; the other
+   * two are its own defaults, which any options sent here replace.
+   */
+  configureInferredProjects(options: Record<string, unknown>): void {
+    const inferredOptions = JSON.stringify({
+      jsx: 'preserve',
+      ...options,
+      allowImportingTsExtensions: true,
+      allowJs: true,
+    });
+    // tsserver rebuilds every such project each time it receives this
+    if (inferredOptions === this.inferredOptions) return;
+    this.inferredOptions = inferredOptions;
+    this.send('compilerOptionsForInferredProjects', {
+      options: JSON.parse(inferredOptions),
+    });
+  }
+
   /** Writes a request to tsserver and returns its seq, without waiting for a reply */
   private send(command: string, args?: Record<string, unknown>): number {
     // Nothing answers a request written to a tsserver that has exited, so each
@@ -397,8 +412,15 @@ export class TypeScriptServer {
    * the next syncOpenFiles sends the disk content back.
    */
   async openFileWithContent(filePath: string, content: string): Promise<void> {
-    this.send('open', { file: filePath, fileContent: content });
-    this.openFiles.set(filePath, { mtimeMs: Number.NaN, size: -1 });
+    this.openWithContent([{ file: filePath, fileContent: content }]);
+  }
+
+  /** The same for several files, in one request for the reason openAll gives */
+  openWithContent(openFiles: Array<{ file: string; fileContent: string }>) {
+    this.send('updateOpen', { openFiles });
+    for (const { file } of openFiles) {
+      this.openFiles.set(file, { mtimeMs: Number.NaN, size: -1 });
+    }
   }
 
   async closeFile(filePath: string): Promise<void> {

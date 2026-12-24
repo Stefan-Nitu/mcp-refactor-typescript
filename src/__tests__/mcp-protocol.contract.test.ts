@@ -376,6 +376,68 @@ describe('MCP Protocol Contract', () => {
     expect(toolList?.result?.tools).toHaveLength(groupedTools.length);
   });
 
+  // Indentation is half of a long answer, and all of it ends up in the context
+  // of the model
+  it('should answer a tool call without indenting the JSON', async () => {
+    // Arrange
+    const serverPath = resolve(__dirname, '../../dist/index.js');
+    server = spawn('node', [serverPath], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    server.stdout?.on('data', (data) => {
+      stdoutData.push(data.toString());
+    });
+
+    const messages = [
+      {
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'test-client', version: '1.0.0' },
+        },
+      },
+      { method: 'notifications/initialized' },
+      {
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'workspace',
+          arguments: {
+            operation: 'find_references',
+            filePath: join(__dirname, 'missing.ts'),
+            text: 'a',
+          },
+        },
+      },
+    ];
+
+    // Act
+    for (const message of messages) {
+      server.stdin?.write(
+        `${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`,
+      );
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+
+    // Assert
+    const { text } = stdoutData
+      .join('')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .find((response) => response.id === 2).result.content[0];
+
+    expect(JSON.parse(text)).toMatchObject({
+      operation: 'find_references',
+      status: 'error',
+    });
+    expect(text).not.toContain('\n');
+  });
+
   it('should handle SIGTERM and exit gracefully within 5 seconds', async () => {
     // Arrange
     const serverPath = resolve(__dirname, '../../dist/index.js');

@@ -2,25 +2,24 @@
  * Rename operation handler
  */
 
+import { dirname } from 'node:path';
 import { z } from 'zod';
 import type {
   RefactorResult,
   TypeScriptServer,
 } from '../language-servers/typescript/tsserver-client.js';
-import type {
-  TSRenameLoc,
-  TSRenameResponse,
-} from '../language-servers/typescript/tsserver-types.js';
 import { formatValidationError } from '../utils/validation-error.js';
 import type { EditApplicator } from './shared/edit-applicator.js';
 import type { FileDiscovery } from './shared/file-discovery.js';
 import type { FileOperations } from './shared/file-operations.js';
+import { describeMentions } from './shared/mentions.js';
+import { findRenameEdits } from './shared/rename-edits.js';
 import type { TextPositionConverter } from './shared/text-position-converter.js';
 import type { TSServerGuard } from './shared/tsserver-guard.js';
 
 export const renameSchema = z.object({
   filePath: z.string().min(1, 'File path cannot be empty'),
-  line: z.number().int().positive('Line must be a positive integer'),
+  line: z.number().int().positive('Line must be a positive integer').optional(),
   text: z.string().min(1, 'Text cannot be empty'),
   name: z.string().min(1, 'Name cannot be empty'),
   preview: z.boolean().optional(),
@@ -39,13 +38,20 @@ export class RenameOperation {
   async execute(input: Record<string, unknown>): Promise<RefactorResult> {
     try {
       const validated = renameSchema.parse(input);
-      const absoluteFilePath = this.fileOps.resolvePath(validated.filePath);
+      const target = await this.fileDiscovery.fileDeclaring(
+        this.fileOps.resolvePath(validated.filePath),
+        validated.text,
+      );
+      if (!target.success) {
+        return { success: false, message: target.message, filesChanged: [] };
+      }
+      const absoluteFilePath = target.filePath;
 
       const lines = await this.fileOps.readLines(absoluteFilePath);
-      const positionResult = this.textConverter.findTextPosition(
+      const positionResult = await this.textConverter.locate(
+        absoluteFilePath,
         lines,
-        validated.line,
-        validated.text,
+        validated,
       );
 
       if (!positionResult.success) {
@@ -56,28 +62,31 @@ export class RenameOperation {
         };
       }
 
-      const column = positionResult.startColumn;
+      const { startLine: line, startColumn: column } = positionResult;
 
       const guardResult = await this.tsServerGuard.ensureReady();
       if (guardResult) return guardResult;
 
-      const projectStatus = await this.fileDiscovery.discoverRelatedFiles(
+      const projectStatus = await this.fileDiscovery.discoverUsers(
         absoluteFilePath,
+        { line, offset: column },
         validated.text,
       );
 
-      const renameInfo = (await this.tsServer.sendRequest('rename', {
-        file: absoluteFilePath,
-        line: validated.line,
-        offset: column,
-        findInComments: false,
-        findInStrings: false,
-      })) as TSRenameResponse | null;
+      const rename = await findRenameEdits(
+        this.tsServer,
+        projectStatus.declaration,
+        validated.name,
+        async (file) => (await this.fileOps.readLines(file)).join('\n'),
+      );
 
-      if (!renameInfo?.locs) {
+      if (!rename?.info.canRename) {
+        const reason =
+          rename?.info.localizedErrorMessage ??
+          `No symbol found for "${validated.text}"`;
         return {
           success: false,
-          message: `Cannot rename: No symbol found for "${validated.text}" at ${absoluteFilePath}:${validated.line}
+          message: `Cannot rename: ${reason} at ${absoluteFilePath}:${line}
 
 Try:
   1. Check that the text is a valid identifier
@@ -93,25 +102,18 @@ Try:
       // the files already visited and untouched in the rest
       const staged: Array<{ path: string; lines: string[] }> = [];
 
-      for (const fileLoc of renameInfo.locs) {
-        const originalLines = await this.fileOps.readLines(fileLoc.file);
-
-        const renamedChanges = fileLoc.locs.map((loc: TSRenameLoc) => ({
-          start: loc.start,
-          end: loc.end,
-          newText: validated.name,
-        }));
-
-        const sortedChanges = this.editApplicator.sortEdits(renamedChanges);
+      for (const { file, changes } of rename.files) {
+        const originalLines = await this.fileOps.readLines(file);
+        const sortedChanges = this.editApplicator.sortEdits(changes);
         filesChanged.push(
           this.editApplicator.buildFileChanges(
             originalLines,
             sortedChanges,
-            fileLoc.file,
+            file,
           ),
         );
         staged.push({
-          path: fileLoc.file,
+          path: file,
           lines: this.editApplicator.applyEdits(originalLines, sortedChanges),
         });
       }
@@ -140,9 +142,20 @@ Try:
         };
       }
 
+      // Other files can only mean this symbol when they can reach it
+      const { displayName, kindModifiers = '' } = rename.info;
+      const isShared =
+        filesChanged.length > 1 || kindModifiers.split(',').includes('export');
+      const mentions = isShared
+        ? await describeMentions(
+            [displayName ?? validated.text],
+            dirname(absoluteFilePath),
+          )
+        : '';
+
       return {
         success: true,
-        message: `Renamed to "${validated.name}"${warningMessage}`,
+        message: `Renamed to "${validated.name}"${mentions}${warningMessage}`,
         filesChanged,
         nextActions: [
           'organize_imports - Clean up import statements',

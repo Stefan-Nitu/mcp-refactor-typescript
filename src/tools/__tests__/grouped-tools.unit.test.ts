@@ -39,10 +39,9 @@ describe('Grouped Tools Schema Validation', () => {
       it('should say what line and text can select', () => {
         // Act & Assert
         expect(shape.line.description).toMatch(/1-based/i);
+        expect(shape.line.description).toMatch(/only needed when/i);
         expect(shape.text.description).toMatch(/one line/i);
-        expect(shape.text.description).toMatch(
-          /infer_return_type.*arrow function.*parameter list/i,
-        );
+        expect(shape.endLine.description).toContain('extract_function');
       });
     });
 
@@ -300,20 +299,38 @@ describe('Grouped Tools Schema Validation', () => {
       });
 
       it.each(['rename', 'extract_function', 'move_to_file'])(
-        'should reject %s without line and text',
+        'should accept %s without line, but not without text',
         (operation) => {
           // Arrange
           const input = { operation, filePath: '/path/to/file.ts', name: 'a' };
 
           // Act & Assert
-          expect(() => schema.parse(input)).toThrow(
-            new RegExp(`line is required for ${operation}`),
-          );
+          expect(() => schema.parse({ ...input, text: 'b' })).not.toThrow();
           expect(() => schema.parse({ ...input, line: 1 })).toThrow(
             new RegExp(`text is required for ${operation}`),
           );
         },
       );
+
+      it('should accept a block of lines for extract_function only', () => {
+        // Arrange
+        const block = { filePath: '/path/to/file.ts', line: 3, endLine: 9 };
+
+        // Act & Assert
+        expect(() =>
+          schema.parse({ ...block, operation: 'extract_function' }),
+        ).not.toThrow();
+        expect(() =>
+          schema.parse({ ...block, operation: 'extract_constant' }),
+        ).toThrow(/text is required for extract_constant/);
+        expect(() =>
+          schema.parse({
+            ...block,
+            line: undefined,
+            operation: 'extract_function',
+          }),
+        ).toThrow(/text is required for extract_function/);
+      });
 
       it('should accept infer_return_type even with extraneous name field', () => {
         // Arrange
@@ -804,7 +821,7 @@ describe('Grouped Tools Schema Validation', () => {
         );
       });
 
-      it('should reject find_references without line', () => {
+      it('should accept find_references without line', () => {
         // Arrange
         const input = {
           operation: 'find_references',
@@ -813,10 +830,7 @@ describe('Grouped Tools Schema Validation', () => {
         };
 
         // Act & Assert
-        expect(() => schema.parse(input)).toThrow(z.ZodError);
-        expect(() => schema.parse(input)).toThrow(
-          /line is required for find_references/,
-        );
+        expect(() => schema.parse(input)).not.toThrow();
       });
 
       it('should reject find_references without text', () => {

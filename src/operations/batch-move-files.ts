@@ -8,7 +8,11 @@ import { z } from 'zod';
 import type { RefactorResult } from '../language-servers/typescript/tsserver-client.js';
 import { formatValidationError } from '../utils/validation-error.js';
 import type { FileDiscovery } from './shared/file-discovery.js';
-import { destinationTaken, type FileMover } from './shared/file-mover.js';
+import {
+  describeOldNames,
+  destinationTaken,
+  type FileMover,
+} from './shared/file-mover.js';
 import type { TSServerGuard } from './shared/tsserver-guard.js';
 
 type FileChanges = RefactorResult['filesChanged'];
@@ -137,9 +141,16 @@ Try:
           ? `Moved ${successCount} file(s), ${errors.length} failed:\n${errors.join('\n')}`
           : `Moved ${successCount} file(s) to ${basename(validated.targetFolder)}`;
 
+      const oldNames = await describeOldNames(
+        collected.map(({ source }) => ({
+          source,
+          destination: join(targetFolder, basename(source)),
+        })),
+      );
+
       return {
         success: true,
-        message: message + warningMessage,
+        message: message + oldNames + warningMessage,
         filesChanged: allFilesChanged,
         nextActions: [
           'organize_imports - Clean up all import statements',

@@ -27,6 +27,21 @@ function toIndexes(
     : [line - 1, offset - 1];
 }
 
+/**
+ * TypeScript writes an empty block or list as { }, also where the code has {}.
+ * Code that has both keeps what TypeScript makes of it.
+ */
+export function keepEmptyBraces(
+  source: string,
+  changes: TSTextChange[],
+): TSTextChange[] {
+  if (source.includes('{ }')) return changes;
+  return changes.map((change) => ({
+    ...change,
+    newText: change.newText.replaceAll('{ }', '{}'),
+  }));
+}
+
 export class EditApplicator {
   sortEdits(changes: TSTextChange[]): TSTextChange[] {
     return changes

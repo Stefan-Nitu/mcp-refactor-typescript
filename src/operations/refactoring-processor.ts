@@ -5,16 +5,7 @@
 
 import type { TSTextChange } from '../language-servers/typescript/tsserver-types.js';
 
-type DeclarationType = 'const' | 'function';
-
-interface DeclarationConfig {
-  readonly pattern: RegExp;
-}
-
-const DECLARATION_CONFIGS: Record<DeclarationType, DeclarationConfig> = {
-  const: { pattern: /const\s+(\w+)\s*=/ },
-  function: { pattern: /function\s+(\w+)\s*\(/ },
-};
+const CONSTANT = /const\s+(\w+)\s*=/;
 
 interface DeclarationInfo {
   name: string;
@@ -23,12 +14,6 @@ interface DeclarationInfo {
 }
 
 export class RefactoringProcessor {
-  private readonly config: DeclarationConfig;
-
-  constructor(declarationType: DeclarationType) {
-    this.config = DECLARATION_CONFIGS[declarationType];
-  }
-
   /**
    * Finds the generated declaration in TypeScript refactoring changes
    * @param changes - Array of text changes from TypeScript refactoring
@@ -40,7 +25,7 @@ export class RefactoringProcessor {
 
       for (let lineIndex = 0; lineIndex < textLines.length; lineIndex++) {
         const line = textLines[lineIndex];
-        const match = line.match(this.config.pattern);
+        const match = line.match(CONSTANT);
 
         if (match?.[1]) {
           const name = match[1];

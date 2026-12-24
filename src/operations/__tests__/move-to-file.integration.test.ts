@@ -475,6 +475,7 @@ export const first = label(1);
       line: 3,
       text: 'label',
       destinationPath: destPath,
+      includeHelpers: false,
     });
 
     // Assert
@@ -690,6 +691,89 @@ export function gamma() { return 'c'; }`;
     // Assert - the blank line above it comes from TypeScript
     expect(response.success).toBe(true);
     expect(await readFile(destPath, 'utf-8')).toBe(`${existing}\n${moved}`);
+  });
+
+  describe('spacing', () => {
+    const move = 'export function move() {\n  return dep;\n}\n';
+    const stays = 'export const stays = 1;\n';
+    const imported = "import { dep } from './dep.js';\n\n";
+
+    it.each([
+      ['a helper', `const dep = 1;\n${stays}\n${move}`, 'const dep = 1;\n\n'],
+      ['an import', `${imported}${move}\n${stays}`, imported],
+      ['an import, last', `${imported}${stays}\n${move}`, imported],
+      [
+        'a comment and an import',
+        `${imported}${stays}\n/** Doc */\n${move}`,
+        `${imported}/** Doc */\n`,
+      ],
+      ['a comment', `${stays}\n/** Doc */\n${move}`, '/** Doc */\n'],
+      [
+        'an empty block',
+        `const dep = () => {};\n${stays}\n${move}`,
+        'const dep = () => {};\n\n',
+      ],
+      [
+        'a comment of the file',
+        `// Copyright\n\n${imported}${move}\n${stays}`,
+        imported,
+      ],
+    ])(
+      'should be right in a new file, for code with %s',
+      async (_, source, above) => {
+        // Arrange
+        const sourcePath = join(testDir, 'src', 'origin.ts');
+        const destinationPath = join(testDir, 'src', 'moved.ts');
+        await writeFile(
+          join(testDir, 'src', 'dep.ts'),
+          'export const dep = 1;\n',
+          'utf-8',
+        );
+        await writeFile(sourcePath, source, 'utf-8');
+
+        // Act
+        await operation!.execute({
+          filePath: sourcePath,
+          text: 'move',
+          destinationPath,
+        });
+
+        // Assert
+        expect(await readFile(destinationPath, 'utf-8')).toBe(
+          `${above}${move}`,
+        );
+      },
+    );
+  });
+
+  it('should take along what only the moved code uses, unless told not to', async () => {
+    // Arrange
+    const sourcePath = join(testDir, 'src', 'origin.ts');
+    const source =
+      "const LIMIT = 1;\n\nexport function move() {\n  return LIMIT;\n}\n\nexport const stays = 'a';\n";
+    const moveTo = async (name: string, options: object) => {
+      await writeFile(sourcePath, source, 'utf-8');
+      const destinationPath = join(testDir, 'src', name);
+      const { message } = await operation!.execute({
+        filePath: sourcePath,
+        text: 'move',
+        destinationPath,
+        ...options,
+      });
+      return { message, text: await readFile(destinationPath, 'utf-8') };
+    };
+
+    // Act
+    const byDefault = await moveTo('a.ts', {});
+    const without = await moveTo('b.ts', { includeHelpers: false });
+
+    // Assert
+    expect(byDefault.message).toContain('along with LIMIT');
+    expect(byDefault.text).toStartWith('const LIMIT = 1;\n\nexport function');
+    expect(without.message).not.toContain('along with');
+    expect(without.text).toStartWith(
+      "import { LIMIT } from './origin.js';\n\nexport function",
+    );
   });
 
   describe('includeHelpers', () => {

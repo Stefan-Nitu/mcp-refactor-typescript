@@ -504,6 +504,26 @@ export function start() {
 `);
   });
 
+  it('should keep a parameter that callers may still pass', async () => {
+    // Arrange
+    await setupTestWorkspace(strictDir, { noUnusedParameters: true });
+    const source =
+      'export function GET(request: Request, id: string) {\n  return id;\n}\n';
+    await writeFile(strictMainPath, source, 'utf-8');
+
+    // Act
+    const { message } = await strictOperation!.execute({
+      filePath: strictMainPath,
+    });
+    await setupTestWorkspace(strictDir, { noUnusedLocals: true });
+
+    // Assert
+    expect(message).toContain(
+      'Kept 1 unused parameter that callers may still pass: request (line 1)',
+    );
+    expect(await readFile(strictMainPath, 'utf-8')).toBe(source);
+  });
+
   it('should name the kept declaration in a preview and write nothing', async () => {
     // Arrange
     await writeFile(strictMainPath, startSource, 'utf-8');

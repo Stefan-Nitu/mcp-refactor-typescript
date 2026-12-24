@@ -15,6 +15,7 @@ import type {
   TSTextChange,
 } from '../language-servers/typescript/tsserver-types.js';
 import { formatValidationError } from '../utils/validation-error.js';
+import { bullets } from './shared/bullets.js';
 import type { EditApplicator } from './shared/edit-applicator.js';
 import type { FileOperations } from './shared/file-operations.js';
 import {
@@ -382,11 +383,8 @@ Try:
 
 function describeLeft(errors: TSDiagnostic[]): string {
   if (errors.length === 0) return '';
-  const lines = errors
-    .slice(0, 20)
-    .map(
-      ({ startLocation, message }) => `Line ${startLocation?.line}: ${message}`,
-    );
-  if (errors.length > 20) lines.push(`${errors.length - 20} more`);
-  return `\n\nErrors left in this file:\n${lines.map((line) => `  • ${line}`).join('\n')}`;
+  const lines = errors.map(
+    ({ startLocation, message }) => `Line ${startLocation?.line}: ${message}`,
+  );
+  return `\n\nErrors left in this file:\n${bullets(lines)}`;
 }

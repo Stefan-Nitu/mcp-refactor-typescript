@@ -4,21 +4,26 @@ import type {
   Expression,
   ExpressionStatement,
   Node,
+  ParameterDeclaration,
   PropertyDeclaration,
   PropertyName,
   SyntaxKind,
   VariableDeclaration,
 } from 'typescript';
 import type { TSTextChange } from '../../language-servers/typescript/tsserver-types.js';
+import { isDeclaredPrivately } from './private-names.js';
 import { loadCompiler, type TypeScriptModule } from './typescript-compiler.js';
 
 type Declaration = VariableDeclaration | BindingElement | PropertyDeclaration;
 
-/** A declaration left in place so the code that sets it still runs */
+/**
+ * A declaration left in place so the code that sets it still runs, or a
+ * parameter, so that the arguments of a call still arrive where they should
+ */
 export interface KeptDeclaration {
   name: string;
   line: number;
-  cause: 'initializer' | 'assignment';
+  cause: 'initializer' | 'assignment' | 'parameter';
 }
 
 /**
@@ -31,6 +36,11 @@ export interface KeptDeclaration {
  * as well - `handle = setInterval(tick)` goes with `let handle`. Such a
  * variable is kept too, and each write to a kept one is left alone, as
  * deleting a declaration while keeping a write to it breaks the code.
+ *
+ * The fix deletes parameters too, although a framework or another file still
+ * passes them: without `request`, `GET(request, { params })` takes the request
+ * for the second one. TypeScript only knows every call of a function that no
+ * other file can reach, so all other parameters are kept.
  *
  * Only a declaration or write removed on its own counts. One inside something
  * removed whole - an unused function, whose body never runs - goes with it.
@@ -76,6 +86,7 @@ export async function keepSideEffects(
     );
 
   const removedDeclarations: Declaration[] = [];
+  const removedParameters: ParameterDeclaration[] = [];
   const removedWrites: Array<{ statement: ExpressionStatement } & Write> = [];
 
   const visit = (node: Node): void => {
@@ -86,6 +97,15 @@ export async function keepSideEffects(
     ) {
       if (removedAlone(node, listOf(ts, node).container)) {
         removedDeclarations.push(node);
+      }
+    } else if (ts.isParameter(node)) {
+      const { parent } = node;
+      const isEveryCallKnown =
+        ts.isFunctionDeclaration(parent) &&
+        parent.name &&
+        isDeclaredPrivately(ts, sourceFile, parent.name);
+      if (!isEveryCallKnown && removedAlone(node, parent)) {
+        removedParameters.push(node);
       }
     } else if (ts.isExpressionStatement(node)) {
       const write = writeOf(ts, node.expression);
@@ -108,7 +128,16 @@ export async function keepSideEffects(
 
   const kept: KeptDeclaration[] = [];
   const keptNames = new Set<string>();
-  const guarded: Array<{ list: Node; members: readonly Node[] }> = [];
+  const guarded: Array<{
+    start: number;
+    end: number;
+    members: readonly Node[];
+  }> = [];
+  const lineOf = (node: Node) =>
+    sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line +
+    1;
+  const guard = (list: Node, members: readonly Node[]) =>
+    guarded.push({ start: list.getStart(sourceFile), end: list.end, members });
 
   for (const declaration of removedDeclarations) {
     const names = boundNames(ts, declaration.name);
@@ -121,19 +150,31 @@ export async function keepSideEffects(
 
     kept.push({
       name: names.join(', '),
-      line:
-        sourceFile.getLineAndCharacterOfPosition(
-          declaration.getStart(sourceFile),
-        ).line + 1,
+      line: lineOf(declaration),
       cause,
     });
     for (const name of names) keptNames.add(name);
-    guarded.push(listOf(ts, declaration));
+    const { list, members } = listOf(ts, declaration);
+    guard(list, members);
+  }
+
+  for (const parameter of removedParameters) {
+    const { parameters } = parameter.parent;
+    kept.push({
+      name: parameter.name.getText(sourceFile),
+      line: lineOf(parameter),
+      cause: 'parameter',
+    });
+    guarded.push({
+      start: parameters[0].getStart(sourceFile),
+      end: parameters.end,
+      members: parameters,
+    });
   }
 
   for (const { statement, name } of removedWrites) {
     if (keptNames.has(name)) {
-      guarded.push({ list: statement, members: [statement] });
+      guard(statement, [statement]);
     }
   }
 
@@ -144,9 +185,9 @@ export async function keepSideEffects(
   // part of the list, and stays
   const disturbsGuardedList = (span: { start: number; end: number }) =>
     guarded.some(
-      ({ list, members }) =>
-        span.start < list.end &&
-        span.end > list.getStart(sourceFile) &&
+      ({ start, end, members }) =>
+        span.start < end &&
+        span.end > start &&
         !members.some(
           (member) =>
             member.getStart(sourceFile) < span.start && span.end < member.end,
@@ -190,7 +231,7 @@ function listOf(
  * A destructured name's default and computed key are evaluated along with it,
  * and a destructuring declaration's pattern holds its elements' defaults
  */
-function initializerMayHaveSideEffects(
+export function initializerMayHaveSideEffects(
   ts: TypeScriptModule,
   declaration: Declaration,
 ): boolean {
@@ -210,7 +251,7 @@ function initializerMayHaveSideEffects(
  * function or method runs only when it is called, so only a computed name -
  * evaluated where the function is defined - is looked into.
  */
-function mayHaveSideEffects(ts: TypeScriptModule, node: Node): boolean {
+export function mayHaveSideEffects(ts: TypeScriptModule, node: Node): boolean {
   if (ts.isFunctionLike(node)) {
     return (
       node.name !== undefined &&
@@ -321,12 +362,16 @@ function boundNames(
 
 const KEPT_BECAUSE = {
   initializer: [
-    'declaration whose initializer',
-    'declarations whose initializers',
+    'declaration whose initializer may have side effects',
+    'declarations whose initializers may have side effects',
   ],
   assignment: [
-    'declaration whose assignments',
-    'declarations whose assignments',
+    'declaration whose assignments may have side effects',
+    'declarations whose assignments may have side effects',
+  ],
+  parameter: [
+    'parameter that callers may still pass',
+    'parameters that callers may still pass',
   ],
 } as const;
 
@@ -340,7 +385,7 @@ export function describeKept(
       if (group.length === 0) return '';
 
       const names = group.map(({ name, line }) => `${name} (line ${line})`);
-      return `. ${preview ? 'Would keep' : 'Kept'} ${group.length} unused ${group.length === 1 ? one : many} may have side effects: ${names.join(', ')}`;
+      return `. ${preview ? 'Would keep' : 'Kept'} ${group.length} unused ${group.length === 1 ? one : many}: ${names.join(', ')}`;
     })
     .join('');
 }

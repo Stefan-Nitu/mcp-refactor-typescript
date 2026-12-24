@@ -54,6 +54,11 @@ function exportsOf(
       continue;
     }
 
+    if (ts.isExportAssignment(statement)) {
+      if (!statement.isExportEquals) add('default', false);
+      continue;
+    }
+
     if (
       ts.isExpressionStatement(statement) &&
       ts.isBinaryExpression(statement.expression)

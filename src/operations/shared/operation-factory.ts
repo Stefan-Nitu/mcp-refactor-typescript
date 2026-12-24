@@ -1,6 +1,8 @@
 import type { TypeScriptServer } from '../../language-servers/typescript/tsserver-client.js';
+import type { Operation } from '../../registry.js';
 import { BatchMoveFilesOperation } from '../batch-move-files.js';
 import { CleanupCodebaseOperation } from '../cleanup-codebase.js';
+import { EveryFileOperation } from '../every-file.js';
 import { ExtractConstantOperation } from '../extract-constant.js';
 import { ExtractFunctionOperation } from '../extract-function.js';
 import { ExtractVariableOperation } from '../extract-variable.js';
@@ -25,12 +27,23 @@ import { IndentationDetector } from './indentation-detector.js';
 import { ModuleSpecifierPreference } from './module-specifier-preference.js';
 import { TextPositionConverter } from './text-position-converter.js';
 import { TSServerGuard } from './tsserver-guard.js';
+import { TypeCheck } from './type-check.js';
+
+/** One for all operations, because the type check reads what they changed */
+const fileOps = new FileOperations();
+
+export function createTypeCheck(
+  tsServer: TypeScriptServer,
+  limits?: { files?: number; time?: number },
+) {
+  return new TypeCheck(tsServer, fileOps, limits);
+}
 
 export function createRenameFileOperation(tsServer: TypeScriptServer) {
   return new RenameFileOperation(
     new TSServerGuard(tsServer),
     new FileDiscovery(tsServer),
-    new FileMover(tsServer),
+    new FileMover(tsServer, fileOps),
   );
 }
 
@@ -38,7 +51,7 @@ export function createMoveFileOperation(tsServer: TypeScriptServer) {
   return new MoveFileOperation(
     new TSServerGuard(tsServer),
     new FileDiscovery(tsServer),
-    new FileMover(tsServer),
+    new FileMover(tsServer, fileOps),
   );
 }
 
@@ -46,14 +59,14 @@ export function createBatchMoveFilesOperation(tsServer: TypeScriptServer) {
   return new BatchMoveFilesOperation(
     new TSServerGuard(tsServer),
     new FileDiscovery(tsServer),
-    new FileMover(tsServer),
+    new FileMover(tsServer, fileOps),
   );
 }
 
 export function createRenameOperation(tsServer: TypeScriptServer) {
   return new RenameOperation(
     tsServer,
-    new FileOperations(),
+    fileOps,
     new TextPositionConverter(),
     new EditApplicator(),
     new TSServerGuard(tsServer),
@@ -64,7 +77,7 @@ export function createRenameOperation(tsServer: TypeScriptServer) {
 export function createOrganizeImportsOperation(tsServer: TypeScriptServer) {
   return new OrganizeImportsOperation(
     tsServer,
-    new FileOperations(),
+    fileOps,
     new EditApplicator(),
     new FormatConfigurator(tsServer, new IndentationDetector()),
     new TSServerGuard(tsServer),
@@ -74,25 +87,43 @@ export function createOrganizeImportsOperation(tsServer: TypeScriptServer) {
 export function createFixAllOperation(tsServer: TypeScriptServer) {
   return new FixAllOperation(
     tsServer,
-    new FileOperations(),
+    fileOps,
     new EditApplicator(),
     new TSServerGuard(tsServer),
   );
 }
 
-export function createRemoveUnusedOperation(tsServer: TypeScriptServer) {
+export function createRemoveUnusedOperation(
+  tsServer: TypeScriptServer,
+  { isForOneFile = false } = {},
+) {
   return new RemoveUnusedOperation(
     tsServer,
-    new FileOperations(),
+    fileOps,
     new EditApplicator(),
     new TSServerGuard(tsServer),
+    isForOneFile ? new FileDiscovery(tsServer) : undefined,
+  );
+}
+
+/** `single` is for a call with one file, when that does more */
+export function forEveryFile(
+  tsServer: TypeScriptServer,
+  operation: Operation,
+  single = operation,
+) {
+  return new EveryFileOperation(
+    tsServer,
+    new FileDiscovery(tsServer),
+    operation,
+    single,
   );
 }
 
 export function createFindReferencesOperation(tsServer: TypeScriptServer) {
   return new FindReferencesOperation(
     tsServer,
-    new FileOperations(),
+    fileOps,
     new TextPositionConverter(),
     new TSServerGuard(tsServer),
     new FileDiscovery(tsServer),
@@ -102,8 +133,7 @@ export function createFindReferencesOperation(tsServer: TypeScriptServer) {
 export function createExtractFunctionOperation(tsServer: TypeScriptServer) {
   return new ExtractFunctionOperation(
     tsServer,
-    new RefactoringProcessor('function'),
-    new FileOperations(),
+    fileOps,
     new TextPositionConverter(),
     new EditApplicator(),
     new FormatConfigurator(tsServer, new IndentationDetector()),
@@ -114,8 +144,8 @@ export function createExtractFunctionOperation(tsServer: TypeScriptServer) {
 export function createExtractConstantOperation(tsServer: TypeScriptServer) {
   return new ExtractConstantOperation(
     tsServer,
-    new RefactoringProcessor('const'),
-    new FileOperations(),
+    new RefactoringProcessor(),
+    fileOps,
     new TextPositionConverter(),
     new EditApplicator(),
     new FormatConfigurator(tsServer, new IndentationDetector()),
@@ -126,8 +156,8 @@ export function createExtractConstantOperation(tsServer: TypeScriptServer) {
 export function createExtractVariableOperation(tsServer: TypeScriptServer) {
   return new ExtractVariableOperation(
     tsServer,
-    new RefactoringProcessor('const'),
-    new FileOperations(),
+    new RefactoringProcessor(),
+    fileOps,
     new TextPositionConverter(),
     new EditApplicator(),
     new FormatConfigurator(tsServer, new IndentationDetector()),
@@ -138,7 +168,7 @@ export function createExtractVariableOperation(tsServer: TypeScriptServer) {
 export function createMoveToFileOperation(tsServer: TypeScriptServer) {
   return new MoveToFileOperation(
     tsServer,
-    new FileOperations(),
+    fileOps,
     new TextPositionConverter(),
     new EditApplicator(),
     new FormatConfigurator(tsServer, new IndentationDetector()),
@@ -151,7 +181,7 @@ export function createMoveToFileOperation(tsServer: TypeScriptServer) {
 export function createInferReturnTypeOperation(tsServer: TypeScriptServer) {
   return new InferReturnTypeOperation(
     tsServer,
-    new FileOperations(),
+    fileOps,
     new TextPositionConverter(),
     new EditApplicator(),
     new TSServerGuard(tsServer),
@@ -172,6 +202,7 @@ export function createCleanupCodebaseOperation(tsServer: TypeScriptServer) {
     tsServer,
     new TSServerGuard(tsServer),
     createOrganizeImportsOperation(tsServer),
+    fileOps,
   );
 }
 

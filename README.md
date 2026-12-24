@@ -15,6 +15,8 @@ one.
 - Every operation that edits files accepts `preview: true`, which returns the edits
   without writing them.
 - Each response lists the changed files and every edit: line, column, old text, new text.
+  It also says which type errors the edit caused, and where the old name is left, so there
+  is no need to run `tsc` or search afterwards.
 
 ## Why use it
 
@@ -156,28 +158,28 @@ operation within a tool.
 
 ### Operations
 
-Operations that act on code take `filePath`, a 1-based `line` and `text`: the first
-occurrence of `text` on that line that is not part of a longer identifier is the symbol
-or expression to act on, so `user` never selects `username`. Every operation that
-edits files also takes `preview`. `?` marks an optional parameter.
+Operations that act on code take `filePath` and `text`: the name of a symbol, or the
+expression to extract. Only whole words count, so `user` never selects `username`. When
+the file has `text` in more than one place, the answer asks for the 1-based `line`. Every
+operation that edits files also takes `preview`. `?` marks an optional parameter.
 
 | Operation | Parameters | What it does |
 |-----------|------------|--------------|
 | `rename_file` | `sourcePath`, `name` | Renames a file in its directory (`name` is the new filename) and updates imports of it. |
 | `move_file` | `sourcePath`, `destinationPath` | Moves a file to `destinationPath` (a full path including the filename) and updates imports. |
 | `batch_move_files` | `files`, `targetFolder` | Moves each file into `targetFolder`, one at a time, updating imports. A file that fails is reported and the others still move. |
-| `organize_imports` | `filePath` | Sorts the file's imports and removes unused ones. |
-| `fix_all` | `filePath` | Gives each error in the file the one fix TypeScript prefers, in rounds until no fixable error is left, at most 10, and lists the errors that stay. A fix can edit other files. Like `remove_unused`, it keeps an unused declaration that may have side effects. |
-| `remove_unused` | `filePath` | Removes unused imports, variables and functions, also under `noUnusedLocals` and `noUnusedParameters`. Keeps an unused declaration whose initializer may have side effects, such as `const server = app.listen(3000)`, and names it in the message. |
-| `rename` | `filePath`, `line`, `text`, `name` | Renames a symbol and every reference to it. |
-| `extract_function` | `filePath`, `line`, `text`, `name`? | Extracts `text` into a function, at module scope when TypeScript offers it. |
-| `extract_constant` | `filePath`, `line`, `text`, `name`? | Extracts `text` into a `const` in the enclosing scope. |
-| `extract_variable` | `filePath`, `line`, `text`, `name`? | Same edit as `extract_constant`: a `const` in the enclosing scope. |
-| `move_to_file` | `filePath`, `line`, `text`, `destinationPath`?, `includeHelpers`? | Moves a top-level declaration to `destinationPath`, or to a new file named after it, and updates imports. With `includeHelpers: true` it takes along the types, constants and functions that only that declaration uses. |
-| `infer_return_type` | `filePath`, `line`?, `text`? | Adds an explicit return type to a function, or without `line` and `text` to every function at the top level of the file. |
-| `find_references` | `filePath`, `line`, `text` | Lists every reference to a symbol, grouped by file. Changes nothing. |
+| `organize_imports` | `filePath` | Sorts the imports of a file, or of every file in a folder, and removes unused ones. |
+| `fix_all` | `filePath` | Gives each error in a file, or in every file of a folder, the one fix TypeScript prefers, in rounds until no fixable error is left, at most 10, and lists the errors that stay. A fix can edit other files. Like `remove_unused`, it keeps unused parameters, and an unused declaration that may have side effects. |
+| `remove_unused` | `filePath` | Removes unused imports, variables and functions from a file, or from every file in a folder, and what only those used, also under `noUnusedLocals` and `noUnusedParameters`. Keeps an unused declaration whose initializer may have side effects, such as `const server = app.listen(3000)`, and a parameter that callers may still pass, and names them in the message. For one file it also says which exports no other file uses, and whether a module it no longer imports was still loaded. |
+| `rename` | `filePath`, `text`, `name`, `line`? | Renames a symbol and every reference to it, also in the factory of a mock. `filePath` can be the project folder when you do not know the file. |
+| `extract_function` | `filePath`, `text` or `line` and `endLine`, `name`? | Extracts an expression or a block of lines into a function, at module scope when TypeScript offers it. |
+| `extract_constant` | `filePath`, `text`, `name`?, `line`? | Extracts a plain value into a constant for the whole file, and any other expression into a `const` in the enclosing scope. |
+| `extract_variable` | `filePath`, `text`, `name`?, `line`? | Extracts `text` into a `const` in the enclosing scope. |
+| `move_to_file` | `filePath`, `text`, `destinationPath`?, `includeHelpers`?, `line`? | Moves a top-level declaration to `destinationPath`, or to a new file named after it, and updates imports. It takes along the types, constants and functions that only that declaration uses, unless `includeHelpers` is `false`. |
+| `infer_return_type` | `filePath`, `text`?, `line`? | Adds an explicit return type to a function, or without `text` to every function at the top level of the file. |
+| `find_references` | `filePath`, `text`, `line`? | Lists every reference to a symbol, grouped by file. Changes nothing. `filePath` can be the project folder, as in `rename`. |
 | `refactor_module` | `sourcePath`, `destinationPath` | `move_file`, then `organize_imports` and `fix_all` on the files the move touched, including the module at its new location. |
-| `cleanup_codebase` | `directory`, `deleteUnusedFiles`?, `entrypoints`? | Runs `organize_imports` on every `.ts` and `.tsx` file under `directory`, skipping `node_modules`, `dist` and dot-directories. With `deleteUnusedFiles: true` it first runs [tsr](https://github.com/line/tsr), which removes unused exports and **deletes files** not reachable from `entrypoints`. |
+| `cleanup_codebase` | `directory`, `deleteUnusedFiles`?, `entrypoints`? | Runs `organize_imports` on every `.ts` and `.tsx` file under `directory`, skipping `node_modules`, `dist` and dot-directories. With `deleteUnusedFiles: true` it first runs [tsr](https://github.com/line/tsr), which removes unused exports and **deletes files** not reachable from `entrypoints`. What comes from a call stays, as in `remove_unused`. |
 | `restart_tsserver` | none | Stops tsserver and starts a new one. |
 
 An operation that moves or renames a file refuses a destination that already exists, in a
@@ -192,9 +194,9 @@ has examples for each operation; clients can also read it from the server as the
 The server ships an [Agent Skill](https://agentskills.io), `refactoring-typescript`, and
 serves it through MCP's [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview).
 A client that supports the extension offers the skill once the server is connected;
-there is nothing else to install. The skill covers what the tools do not report: how to
-reach usages in other packages of a monorepo, which mock paths go stale, and what to
-check before deleting dead code.
+there is nothing else to install. The skill covers what the tools leave to you: how to
+reach usages in other packages of a monorepo, and what to check before deleting dead
+code.
 
 Claude Code 2.1.331 or later loads it when a task calls for it. To run it yourself, type
 `/mcp-refactor-typescript:refactoring-typescript`, starting with the name you gave the
@@ -219,14 +221,14 @@ copy makes it appear twice.
 
 ## Response Format
 
-Every call returns one text item holding JSON:
+Every call returns one text item holding JSON, without the line breaks shown here:
 
 ```json
 {
   "tool": "refactoring",
   "operation": "rename",
   "status": "success",
-  "message": "Renamed to \"getUserProfile\"",
+  "message": "Renamed to \"getUserProfile\"\n\nNothing else in the repository has \"getUser\".\n\nType check: no errors in the 2 changed files and the rest of the project (12 files).",
   "data": {
     "filesChanged": [
       {
@@ -255,8 +257,10 @@ Every call returns one text item holding JSON:
 
 - `status` is `"success"` or `"error"`. On `"error"` the MCP result also carries
   `isError: true`, which is what clients check.
-- `message` summarizes the result. For `find_references` it is the result: the
-  references, grouped under each file's absolute path.
+- `message` summarizes the result. After an edit it ends with the type errors that the
+  edit caused, and after a rename or move it lists the lines that still have the old name.
+  For `find_references` it is the result: the references, grouped under each file's
+  absolute path.
 - `data.filesChanged` has one entry per changed file: `file` is the file name, `path`
   the absolute path, and each edit gives the 1-based `line` and `column` in the file as
   it was before the operation, the `old` text and the `new` text. The exception is a
@@ -279,7 +283,7 @@ A failed operation has the same shape with `"status": "error"` and an empty
   "tool": "refactoring",
   "operation": "rename",
   "status": "error",
-  "message": "Text \"getUsr\" not found on line 1\n\nLine content: export function getUser(id: string) {\n\nTry:\n  1. Check the text matches exactly (case-sensitive)\n  2. Ensure you're on the correct line",
+  "message": "\"getUsr\" is not in /path/to/project/src/user.ts.",
   "data": { "filesChanged": [] }
 }
 ```
@@ -290,9 +294,9 @@ Invalid input comes back in one of two forms, both with `isError: true`:
   parameter that every operation of the tool needs is rejected by the MCP SDK before
   the server sees the call. The content is plain text, not JSON:
   `Input validation error: Invalid arguments for tool refactoring: line: Invalid input: expected number, received string`
-- A parameter that only some operations need, such as `line` for `find_references`, is
+- A parameter that only some operations need, such as `text` for `find_references`, is
   checked by the server and reported in the JSON shape above, with a message such as
-  `"Invalid input:\n  • line is required for find_references\n\nCheck the input parameters and try again"`.
+  `"Invalid input:\n  • text is required for find_references\n\nCheck the input parameters and try again"`.
 
 [docs/ERROR-HANDLING.md](docs/ERROR-HANDLING.md) covers every failure path.
 
@@ -309,7 +313,6 @@ the absolute path of your project.
   "arguments": {
     "operation": "rename",
     "filePath": "/path/to/project/src/user.ts",
-    "line": 10,
     "text": "getUser",
     "name": "getUserProfile",
     "preview": true
@@ -327,15 +330,15 @@ to apply them.
   "name": "refactoring",
   "arguments": {
     "operation": "extract_function",
-    "filePath": "/path/to/project/src/calculate.ts",
-    "line": 15,
-    "text": "x + y",
-    "name": "addNumbers"
+    "filePath": "/path/to/project/src/checkout.ts",
+    "line": 14,
+    "endLine": 19,
+    "name": "calculateDiscount"
   }
 }
 ```
 
-`text` has to sit on the one `line`, so an extraction covers at most one line.
+For an expression within one line, pass it as `text` instead of the two lines.
 
 ### Move a declaration to another file
 
@@ -345,7 +348,6 @@ to apply them.
   "arguments": {
     "operation": "move_to_file",
     "filePath": "/path/to/project/src/utils.ts",
-    "line": 10,
     "text": "parseConfig",
     "destinationPath": "/path/to/project/src/config/parser.ts"
   }
@@ -395,17 +397,20 @@ same name, the first moves and the second fails.
   without it starts from the `main`, `index`, `app` and `server` files. Each entry is a
   regular expression matched against each file's absolute path (its real path, when the
   project is reached through a symlink); a file not reachable through imports from a
-  matching file is deleted. Tests, and source files under `directory` that `tsconfig.json`
-  leaves out, such as scripts, count without a pattern.
+  matching file is deleted. These count without a pattern: tests, mocks, stories and config
+  files, every file that `package.json`, a config, a shell script or a GitHub workflow names
+  by its path, and source files under `directory` that `tsconfig.json` leaves out, such as
+  scripts.
 - The server checks `entrypoints` before tsr runs: each must be a valid regular
   expression, and together they must match a source file other than a `.d.ts` among the
   files `tsconfig.json` includes. tsr also counts every `.d.ts` file as an entrypoint,
   so patterns that matched nothing else would leave it deleting everything those files
   do not import.
-- The preview runs tsr without writing and reports what it would change, or that it
-  found nothing to remove. Any tsr failure is reported as a failure.
-- A real run that fails part-way is not rolled back: what tsr or the import sweep has
-  already written or deleted stays that way.
+- The preview writes nothing and lists the exact code that would go. It also says where
+  that was traced from, where else the repository has the names of what goes, which lines
+  load files by a path that is only known when they run, and what only tests use.
+- tsr only finds the code, and the server writes the changes once it has finished. So when
+  tsr fails, nothing has changed. A failure while writing is not rolled back.
 - Without `deleteUnusedFiles`, the operation only organizes imports, and `directory`
   can be any directory.
 
@@ -487,7 +492,8 @@ again.
    discovery timed out. Run the operation again.
 2. The server looks in the folder of the nearest `tsconfig.json`, including files its
    `include` leaves out. It reaches another package of a monorepo only after
-   `find_references` was called on the import in one of that package's files.
+   `find_references` was called on the import in one of that package's files. In a git
+   repository, a rename lists the lines anywhere that still have the old name.
 3. Call `restart_tsserver` after changing `tsconfig.json`.
 
 ### Imports are not updated after a move
@@ -497,11 +503,10 @@ again.
    moved symbol is taken from `utils`. An `import()` in a file that does not name the
    symbol, such as a loader that other files call, is not reported. A computed specifier
    such as ``import(`./${name}.js`)`` cannot be followed.
-2. Other string literals that hold the path, such as `vi.mock('./service.js')`, are
-   matched as text, and only when written relative to the file. Without the `.js` they
-   count only in a call that takes a module, such as `vi.mock()`, `jest.mock()`,
-   `mock.module()` or `require()`. A path through an alias or a folder's index is not
-   updated, and neither are the mock paths inside a file moved to another folder.
+2. The paths in `vi.mock()`, `jest.mock()`, `mock.module()` and other calls that take a
+   module are updated like imports. Any other string that holds the path is matched as
+   text, and only when it is written relative to the file and ends in `.js`, such as
+   `fork('./worker.js')`.
 
 ## Contributing
 
