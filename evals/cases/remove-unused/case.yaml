@@ -1,0 +1,24 @@
+schema_version: "1.1"
+name: remove-unused
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Remove everything that is unused in src/shipping.ts.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: unused-removed
+    type: regex
+    target: { source: file, path: src/shipping.ts }
+    pattern: '\b(toCents|getUser|slugify|EXPRESS_FEE|Region|weightOf|Parcel|count|label)\b'
+    match: not_contains
+  - name: rest-kept
+    type: regex
+    target: { source: file, path: src/shipping.ts }
+    pattern: '^(?=[\s\S]*formatPrice)(?=[\s\S]*FREE_FROM)(?=[\s\S]*function boxes\()(?=[\s\S]*function shippingCost\()(?=[\s\S]*function describeShipping\()'
+  - name: used-server
+    type: regex
+    target: trace
+    pattern: '"name":"mcp__plugin_refactor-evals_refactor__'
+    arm: with-only

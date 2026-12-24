@@ -1,0 +1,40 @@
+schema_version: "1.1"
+name: organize-imports
+context:
+  scaffold_script: setup.sh
+execution:
+  prompt: 'Sort the imports in the files in src/routes, and remove the ones that are not used.'
+  max_turns: 40
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep]
+graders:
+  - name: account-sorted
+    type: regex
+    target: { source: file, path: src/routes/account.ts }
+    pattern: '^import [^;]*from [''"]\.\./mailer[''"];?\nimport [^;]*from [''"]\.\./users[''"];?\n\n'
+  - name: admin-sorted
+    type: regex
+    target: { source: file, path: src/routes/admin.ts }
+    pattern: '^import [^;]*from [''"]\.\./audit[''"];?\nimport [^;]*from [''"]\.\./orders[''"];?\nimport [^;]*from [''"]\.\./pricing[''"];?\nimport [^;]*from [''"]\.\./report[''"];?\n\n'
+  - name: cart-sorted
+    type: regex
+    target: { source: file, path: src/routes/cart.ts }
+    pattern: '^import [^;]*from [''"]\.\./checkout[''"];?\nimport [^;]*from [''"]\.\./money[''"];?\nimport [^;]*from [''"]\.\./users[''"];?\n\n'
+  - name: orders-sorted
+    type: regex
+    target: { source: file, path: src/routes/orders.ts }
+    pattern: '^import [^;]*from [''"]\.\./auth[''"];?\nimport [^;]*from [''"]\.\./invoice[''"];?\nimport [^;]*from [''"]\.\./notifications[''"];?\nimport [^;]*from [''"]\.\./orders[''"];?\nimport [^;]*from [''"]\.\./users[''"];?\n\n'
+  - name: unused-removed
+    type: regex
+    target: { source: file, path: src/routes/admin.ts }
+    pattern: '\bsummarize\b|\btype Order\b'
+    match: not_contains
+  - name: used-kept
+    type: regex
+    target: { source: file, path: src/routes/account.ts }
+    pattern: '^(?=[\s\S]*\baddUser\b)(?=[\s\S]*\bgetUser\b)(?=[\s\S]*\btype User\b)(?=[\s\S]*\bsendMail\b)'
+  - name: used-server
+    type: regex
+    target: trace
+    pattern: '"name":"mcp__plugin_refactor-evals_refactor__'
+    arm: with-only

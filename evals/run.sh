@@ -4,6 +4,10 @@ set -e
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 bun run build
+# The runs have no network, so what the project depends on comes along with it.
+# The install script of esbuild makes a hard link, which the runner refuses
+[ -d evals/.project/node_modules ] ||
+  npm ci --ignore-scripts --prefix evals/.project
 # It fails when a case fails, and the READMEs have to show that too
 claude plugin eval evals --scaffold --mocks off --no-publish -j 6 \
   --model claude-sonnet-5-6 \

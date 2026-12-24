@@ -5,9 +5,6 @@
 
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
-/** For the main README: the requests that reach into other files */
-const highlights = ['rename-file', 'rename-symbol', 'move-symbol'];
-
 const lastRun = readdirSync('evals/cases/results').sort().at(-1);
 const { cases, partial, startedAt, suite } = JSON.parse(
   readFileSync(`evals/cases/results/${lastRun}/aggregate-result.json`, 'utf-8'),
@@ -40,32 +37,30 @@ const passed = (arm) => {
   return `${runs.filter(({ score }) => score === 1).length} of ${runs.length}`;
 };
 
-const results = (shown) =>
-  [
-    '| Request | With the server | Without it |',
-    '|---|---|---|',
-    ...shown.map(
+const saved = ({ arms }) =>
+  average(arms.without, 'turns') - average(arms.with, 'turns');
+
+const results = [
+  '| Request | With the server | Without it |',
+  '|---|---|---|',
+  ...cases
+    .toSorted((a, b) => saved(b) - saved(a))
+    .map(
       ({ promptMarkdown, arms }) =>
         `| ${promptMarkdown} | ${cell(arms.with)} | ${cell(arms.without)} |`,
     ),
-    '',
-    `Averages of ${cases[0].runsPerCase} runs with \`${suite.modelOverride}\` on ${startedAt.slice(0, 10)}. Of the runs for all ${cases.length} requests, ${passed('with')} passed with the server and ${passed('without')} without it.`,
-    '',
-  ].join('\n');
+  '',
+  `Averages of ${cases[0].runsPerCase} runs with \`${suite.modelOverride}\` on ${startedAt.slice(0, 10)}. ${passed('with')} runs passed with the server and ${passed('without')} without it.`,
+  '',
+].join('\n');
 
-const update = (path, shown) => {
+for (const path of ['README.md', 'evals/README.md']) {
   const text = readFileSync(path, 'utf-8');
   const old = /(?<=<!-- evals:start.*-->\n)[^]*(?=<!-- evals:end -->)/;
   // A function, because the results have dollar signs
   writeFileSync(
     path,
-    text.replace(old, () => results(shown)),
+    text.replace(old, () => results),
   );
   console.log(`Updated ${path}`);
-};
-
-update(
-  'README.md',
-  highlights.flatMap((name) => cases.filter((c) => c.name === name)),
-);
-update('evals/README.md', cases);
+}

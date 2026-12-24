@@ -75,25 +75,21 @@ describe('evals/update-readmes.mjs', () => {
     };
   }
 
-  it('should put the averages of a full run in both READMEs', async () => {
+  it('should put the averages of every request in both READMEs', async () => {
     // Act
     const { main, evals } = await readmesAfter(fullRun());
 
-    // Assert - the main one only has the requests that reach into other files
-    const footer =
-      'Averages of 2 runs with `claude-sonnet-5-6` on 2026-12-23. Of the runs for all 3 requests, 6 of 6 passed with the server and 6 of 6 without it.\n';
-    expect(main).toBe(
-      readme(`| Request | With the server | Without it |
+    // Assert - the request that saves the most steps comes first
+    const expected = readme(`| Request | With the server | Without it |
 |---|---|---|
 | Rename the file. | 5 steps, 15 s, $0.08 | 19 steps, 41 s, $0.13 |
 | Move it. | 8 steps, 35 s, $0.14 | 17 steps, 48 s, $0.16 |
+| Fix the typo. | 5 steps, 9 s, $0.06 | 5 steps, 7 s, $0.06 |
 
-${footer}`),
-    );
-    expect(evals).toContain(
-      '| Fix the typo. | 5 steps, 9 s, $0.06 | 5 steps, 7 s, $0.06 |\n| Move it.',
-    );
-    expect(evals).toContain(footer);
+Averages of 2 runs with \`claude-sonnet-5-6\` on 2026-12-23. 6 of 6 runs passed with the server and 6 of 6 without it.
+`);
+    expect(main).toBe(expected);
+    expect(evals).toBe(expected);
   });
 
   it('should count the runs that failed', async () => {
@@ -105,7 +101,9 @@ ${footer}`),
     const { main } = await readmesAfter(result);
 
     // Assert
-    expect(main).toContain('5 of 6 passed with the server and 6 of 6 without');
+    expect(main).toContain(
+      '5 of 6 runs passed with the server and 6 of 6 without it',
+    );
   });
 
   it.each([

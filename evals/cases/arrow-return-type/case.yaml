@@ -15,7 +15,7 @@ graders:
   - name: no-failed-call
     type: regex
     target: trace
-    pattern: 'status\\*": \\*"error|Input validation error'
+    pattern: 'status\\*": ?\\*"error|Input validation error'
     match: not_contains
   - name: used-server
     type: regex

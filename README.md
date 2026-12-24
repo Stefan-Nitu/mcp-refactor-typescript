@@ -27,14 +27,26 @@ to change. Measured in a small shop app:
 <!-- evals:start, written by `bun run evals` -->
 | Request | With the server | Without it |
 |---|---|---|
-| Rename src/mailer.ts to src/email-client.ts. | 5 steps, 21 s, $0.09 | 18 steps, 47 s, $0.16 |
-| Rename getUser to fetchUser everywhere. | 8 steps, 36 s, $0.13 | 20 steps, 55 s, $0.18 |
-| Move parseConfig out of src/utils.ts into src/config.ts. | 9 steps, 34 s, $0.13 | 17 steps, 45 s, $0.15 |
+| Rename getUser to fetchUser everywhere. | 4 steps, 13 s, $0.08 | 19 steps, 44 s, $0.15 |
+| Move parseConfig out of src/utils.ts into src/config.ts. | 6 steps, 18 s, $0.09 | 18 steps, 46 s, $0.15 |
+| Move src/money.ts, src/pricing.ts and src/checkout.ts into a new folder src/billing. | 3 steps, 15 s, $0.08 | 14 steps, 40 s, $0.13 |
+| Rename src/mailer.ts to src/email-client.ts. | 3 steps, 11 s, $0.07 | 13 steps, 36 s, $0.12 |
+| Sort the imports in the files in src/routes, and remove the ones that are not used. | 7 steps, 39 s, $0.14 | 15 steps, 64 s, $0.21 |
+| Move src/notifications.ts and its test into src/email/. | 4 steps, 20 s, $0.08 | 11 steps, 33 s, $0.11 |
+| Add explicit return types to the functions in src/pricing.ts. | 4 steps, 11 s, $0.07 | 9 steps, 22 s, $0.09 |
+| Remove everything that is unused in src/shipping.ts. | 4 steps, 25 s, $0.10 | 8 steps, 37 s, $0.12 |
+| Remove the dead code from this project. | 8 steps, 60 s, $0.19 | 11 steps, 70 s, $0.21 |
+| Fix the type errors in src/report.ts. | 9 steps, 33 s, $0.12 | 12 steps, 39 s, $0.13 |
+| src/legacy.ts isn't used any more, delete it. | 5 steps, 17 s, $0.08 | 6 steps, 21 s, $0.08 |
+| Pull the discount calculation in checkout() in src/checkout.ts into its own function. | 4 steps, 13 s, $0.07 | 5 steps, 17 s, $0.08 |
+| I want to change formatPrice's signature. What uses it? | 4 steps, 18 s, $0.08 | 5 steps, 21 s, $0.09 |
+| Rename load_user to fetch_user in app.py. | 4 steps, 7 s, $0.06 | 5 steps, 7 s, $0.06 |
+| Fix the spelling of "recieve" in the comments in src/inbox.ts. | 5 steps, 8 s, $0.06 | 5 steps, 8 s, $0.06 |
+| Give the 200 in src/checkout.ts a name. | 5 steps, 12 s, $0.07 | 5 steps, 11 s, $0.07 |
+| Give toCents in src/money.ts an explicit return type. | 3 steps, 8 s, $0.06 | 3 steps, 7 s, $0.09 |
 
-Averages of 3 runs with `claude-sonnet-5-6` on 2026-12-23. Of the runs for all 12 requests, 36 of 36 passed with the server and 36 of 36 without it.
+Averages of 3 runs with `claude-sonnet-5-6` on 2026-12-24. 51 of 51 runs passed with the server and 51 of 51 without it.
 <!-- evals:end -->
-
-[evals/](evals/README.md) has the results of every request, and how to run them yourself.
 
 ## Installation
 
@@ -441,7 +453,7 @@ bun run test                 # the whole suite; build first, three test files ru
 bun test --timeout 30000 src/operations/__tests__/rename.integration.test.ts   # one file
 bun run check                # typecheck and lint
 bun run test:fresh-install   # pack, install and run the server outside this repository
-bun run evals                # what Claude does with and without the server; costs about $8
+bun run evals                # what Claude does with and without the server; costs about $11
 ```
 
 [docs/TESTING.md](docs/TESTING.md) explains the test layout and how to run subsets.
