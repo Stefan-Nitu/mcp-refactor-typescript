@@ -20,7 +20,7 @@ import { moduleName } from './module-names.js';
 import { movedExports } from './moved-export-follower.js';
 import { positionOf } from './text-offsets.js';
 import { declaredNames } from './top-level-names.js';
-import type { TsrChange } from './tsr-runner.js';
+import type { TsrChange, TsrEntrypoints } from './tsr-runner.js';
 import type { KeptValue } from './tsr-text.js';
 import { loadCompiler } from './typescript-compiler.js';
 
@@ -142,7 +142,13 @@ export async function findUnusedCode(
   try {
     const configFile = join(folder, 'tsconfig.json');
     const changesFile = join(folder, 'changes.json');
-    const importsFile = join(folder, 'components.ts');
+    const entrypointsFile = join(folder, 'entrypoints.json');
+    const importsFile = join(folder, 'components.ts').split(sep).join('/');
+    const started: TsrEntrypoints = {
+      pattern: entrypoints,
+      files: [...loaded, importsFile],
+    };
+    await writeFile(entrypointsFile, JSON.stringify(started));
     await writeFile(
       importsFile,
       await importsOfComponents(components, directory, root),
@@ -157,15 +163,7 @@ export async function findUnusedCode(
     );
     await execFileAsync(
       process.execPath,
-      [
-        RUNNER,
-        changesFile,
-        configFile,
-        entrypoints,
-        ...[...loaded, importsFile].map(
-          (file) => `^${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
-        ),
-      ],
+      [RUNNER, changesFile, configFile, entrypointsFile],
       {
         cwd: directory,
         // tsr colours its output under CI or FORCE_COLOR, and the escape codes

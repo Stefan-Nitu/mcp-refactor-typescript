@@ -352,13 +352,14 @@ checkout while an agent works in a git worktree).
   source files under `directory` too, and each of those is an entrypoint, which tsr never
   changes. So is what a tool finds by its name, such as a test, a mock or a config, and
   each file that `filesNamedInConfigs()` finds by its path in `package.json` or a config.
-  A preview runs tsr twice at the same time, once without the tests: what goes only then
-  is used by tests alone. That run has 20 seconds, so that it cannot slow the other one
-  down past its limit. `directory` must be the project root, the directory that holds the
-  `tsconfig.json` tsr reads; without that file tsr uses default compiler options and can
-  delete files that are in use. Before tsr runs, each entrypoint must compile as a regular
-  expression, and the joined pattern must match a source file other than a `.d.ts` among
-  the root files `tsconfig.json` defines, listed as tsr lists them: through
+  The paths of all these are in a file next to the config, as they can be too long for a
+  command. A preview runs tsr twice at the same time, once without the tests: what goes
+  only then is used by tests alone. That run has 20 seconds, so that it cannot slow the
+  other one down past its limit. `directory` must be the project root, the directory that
+  holds the `tsconfig.json` tsr reads; without that file tsr uses default compiler options
+  and can delete files that are in use. Before tsr runs, each entrypoint must compile as a
+  regular expression, and the joined pattern must match a source file other than a `.d.ts`
+  among the root files `tsconfig.json` defines, listed as tsr lists them: through
   `ts.parseJsonConfigFileContent`, from the real path of `directory`. tsr also counts
   every `.d.ts` file as an entrypoint, so patterns that matched nothing else would leave
   it tracing reachability from those files alone. When tsr fails, nothing has been written

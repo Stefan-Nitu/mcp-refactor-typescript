@@ -1204,6 +1204,34 @@ equals;
     expect(message).not.toContain('repository has');
   });
 
+  it('should take more files outside tsconfig.json than fit in a command', async () => {
+    // Arrange - their paths add up to 3 MB
+    await writeSources();
+    const folder = join(
+      projectRoot,
+      'scripts',
+      ...Array(3).fill('x'.repeat(200)),
+    );
+    await mkdir(folder, { recursive: true });
+    await Promise.all(
+      Array.from({ length: 4000 }, (_, index) =>
+        writeFile(join(folder, `${index}.mjs`), ''),
+      ),
+    );
+
+    // Act
+    const { message } = await operation!.execute({
+      directory: projectRoot,
+      deleteUnusedFiles: true,
+      entrypoints: ['src/main\\.ts$'],
+      preview: true,
+    });
+
+    // Assert
+    expect(message).toContain('Would delete 1 file:\n  • src/orphan.ts\n');
+    expect(message).toContain('Traced from 4001 files: ');
+  });
+
   it('should preview what is left when only tests are named', async () => {
     // Arrange
     await writeSources();

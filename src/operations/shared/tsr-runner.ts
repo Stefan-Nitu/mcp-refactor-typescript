@@ -2,15 +2,22 @@
  * Runs tsr, and saves what it would write instead of writing it. In a process
  * of its own, as tsr can work for a minute and answers nothing in the meantime.
  *
- * Arguments: the file for the changes, the tsconfig.json, the entrypoints
+ * Arguments: the file for the changes, the tsconfig.json, and a file with the
+ * entrypoints, as all their paths can be too long for a command
  */
 
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { type KeptValue, textForTsr } from './tsr-text.js';
+
+export interface TsrEntrypoints {
+  /** A regular expression */
+  pattern: string;
+  files: string[];
+}
 
 export interface TsrChange {
   path: string;
@@ -19,7 +26,11 @@ export interface TsrChange {
   kept: KeptValue[];
 }
 
-const [changesFile, configFile, ...entrypoints] = process.argv.slice(2);
+const [changesFile, configFile, entrypointsFile] = process.argv.slice(2);
+const { pattern, files }: TsrEntrypoints = JSON.parse(
+  readFileSync(entrypointsFile, 'utf8'),
+);
+const isEntrypoint = new Set(files);
 const changes: TsrChange[] = [];
 const restorers = new Map<string, ReturnType<typeof textForTsr>['restore']>();
 
@@ -31,7 +42,11 @@ const { tsr }: typeof import('tsr') = await import(
 );
 
 await tsr({
-  entrypoints: entrypoints.map((pattern) => new RegExp(pattern)),
+  entrypoints: [
+    new RegExp(pattern),
+    // tsr only tests a name with it, and one expression per file would be slow
+    { test: (file: string) => isEntrypoint.has(file) } as RegExp,
+  ],
   mode: 'write',
   recursive: true,
   configFile,
